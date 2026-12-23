@@ -1,15 +1,167 @@
-"""Market analysis API endpoints."""
+"""Market analysis API endpoints — advanced version."""
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel
 
-from app.services.market_analysis import CategoryMetrics, score_category, ScoreBreakdown
+from app.services.market_analysis import (
+    CategoryMetrics,
+    score_category,
+    ScoreBreakdown,
+    analyze_price_distribution,
+    analyze_competitors,
+    generate_entry_strategy,
+    suggest_related_keywords,
+)
 from app.crawlers.smartstore import SmartStoreCrawler, CoupangCrawler
 from app.crawlers.amazon import AmazonCrawler
 from app.crawlers.alibaba_1688 import Alibaba1688Crawler, AlibabaCrawler
 
 router = APIRouter(prefix="/market", tags=["market-analysis"])
 
+
+PLATFORM_FEES = {
+    "smartstore": 0.055,
+    "coupang": 0.108,
+    "amazon": 0.15,
+}
+
+
+@router.get("/analyze")
+async def analyze_keyword(
+    keyword: str = Query(..., description="분석할 키워드"),
+    platform: str = Query("smartstore", description="플랫폼"),
+    region: str = Query("kr", description="지역"),
+):
+    """Full market analysis: scores + price distribution + competitors + entry strategy."""
+    crawlers = {
+        "smartstore": lambda: SmartStoreCrawler(),
+        "coupang": lambda: CoupangCrawler(),
+        "amazon": lambda: AmazonCrawler(region=region),
+    }
+    factory = crawlers.get(platform)
+    if not factory:
+        return {"error": "지원하지 않는 플랫폼"}
+    crawler = factory()
+    products = await crawler.crawl(keyword, page=1)
+
+    if not products:
+        return {"error": "검색 결과 없음"}
+
+    # --- Derive metrics from actual data (no random) ---
+    prices = [p.get("price", 0) for p in products if p.get("price", 0) > 0]
+    reviews = [p.get("review_count", 0) for p in products]
+    avg_price = sum(prices) / len(prices) if prices else 0
+    avg_review = sum(reviews) / len(reviews) if reviews else 0
+    max_review = max(reviews) if reviews else 0
+    min_price = min(prices) if prices else 0
+    max_price = max(prices) if prices else 0
+    total_reviews = sum(reviews)
+    seller_names = set(p.get("seller_name", "") for p in products)
+    seller_count = len([s for s in seller_names if s])
+
+    low_review_top10 = sum(1 for p in products[:10] if p.get("review_count", 0) < 300)
+
+    # Estimate search volume from review density (more reliable than random)
+    # Logic: high review count = high search volume (conversion rate ~2-5%)
+    est_search_vol = int(total_reviews * 15)  # ~15x total reviews as monthly search
+    est_search_growth = _estimate_growth_from_reviews(products)
+
+    # Estimate sourcing cost from median price
+    median_price = sorted(prices)[len(prices) // 2] if prices else 0
+    fee_rate = PLATFORM_FEES.get(platform, 0.1)
+    est_sourcing = median_price * 0.35  # Typical 35% of selling price
+
+    # Ad ratio from price distribution
+    premium_count = sum(1 for p in prices if p > avg_price * 1.3)
+    ad_ratio = premium_count / len(products) if products else 0
+
+    # Trend: derive from review distribution (newer products = growing market)
+    low_review_pct = sum(1 for r in reviews if r < 100) / len(reviews) if reviews else 0
+    trend_slope = low_review_pct * 0.5 - 0.1  # Many new products = growing
+
+    metrics = CategoryMetrics(
+        monthly_search_volume=est_search_vol,
+        search_volume_growth_pct=est_search_growth,
+        avg_review_count=int(avg_review),
+        seller_count=seller_count,
+        ad_ratio=ad_ratio,
+        low_review_in_top10=low_review_top10,
+        avg_price=avg_price,
+        sourcing_cost=est_sourcing,
+        platform_fee_pct=fee_rate,
+        logistics_cost=3000,
+        trend_slope_6m=trend_slope,
+        sns_mention_growth_pct=min(est_search_growth * 2, 50),
+    )
+    scores = score_category(metrics)
+
+    # --- Advanced analyses ---
+    price_dist = analyze_price_distribution(products)
+    competitors = analyze_competitors(products)
+    entry_strategy = generate_entry_strategy(
+        products, scores, price_dist, competitors, keyword, platform
+    )
+    related_keywords = suggest_related_keywords(keyword, products)
+
+    # Recommendation
+    if scores.total >= 70:
+        rec, rec_detail = "강력 추천", "높은 수요와 적절한 경쟁 수준으로 진입하기 좋은 시장입니다."
+    elif scores.total >= 50:
+        rec, rec_detail = "추천", "진입 가능하나 차별화 전략이 필요합니다."
+    elif scores.total >= 30:
+        rec, rec_detail = "조건부 추천", "특정 니치를 공략하거나 강한 차별화가 필수입니다."
+    else:
+        rec, rec_detail = "비추천", "경쟁이 과열되었거나 마진이 부족합니다."
+
+    margin_pct = (avg_price - est_sourcing - avg_price * fee_rate - 3000) / avg_price * 100 if avg_price > 0 else 0
+
+    return {
+        "keyword": keyword,
+        "platform": platform,
+        "product_count": len(products),
+        "products": products[:20],
+        "market_summary": {
+            "avg_price": int(avg_price),
+            "median_price": int(median_price),
+            "min_price": int(min_price),
+            "max_price": int(max_price),
+            "avg_review": int(avg_review),
+            "max_review": max_review,
+            "total_reviews": total_reviews,
+            "seller_count": seller_count,
+            "low_review_top10": low_review_top10,
+            "est_margin_pct": round(margin_pct, 1),
+            "est_monthly_search": est_search_vol,
+            "platform_fee_pct": round(fee_rate * 100, 1),
+        },
+        "scores": {
+            "demand": scores.demand,
+            "competition": scores.competition,
+            "margin": scores.margin,
+            "trend": scores.trend,
+            "total": scores.total,
+        },
+        "recommendation": rec,
+        "recommendation_detail": rec_detail,
+        "price_distribution": price_dist,
+        "competitor_analysis": competitors,
+        "entry_strategy": entry_strategy,
+        "related_keywords": related_keywords,
+    }
+
+
+def _estimate_growth_from_reviews(products: list[dict]) -> float:
+    """Estimate growth from review distribution pattern."""
+    reviews = [p.get("review_count", 0) for p in products]
+    if not reviews:
+        return 0
+    # Many products with low reviews = new entrants = growing market
+    low_count = sum(1 for r in reviews if r < 500)
+    ratio = low_count / len(reviews)
+    return round(ratio * 30, 1)  # 0~30% growth estimate
+
+
+# --- Legacy endpoints preserved ---
 
 class CategoryScoreRequest(BaseModel):
     monthly_search_volume: int = 0
@@ -40,118 +192,18 @@ async def calculate_score(req: CategoryScoreRequest):
     metrics = CategoryMetrics(**req.model_dump())
     result = score_category(metrics)
     if result.total >= 70:
-        rec = "강력 추천: 높은 수요, 낮은 경쟁, 좋은 마진의 카테고리입니다."
-    elif result.total >= 50:
-        rec = "추천: 진입 가능하나 경쟁 또는 마진 측면에서 전략이 필요합니다."
-    elif result.total >= 30:
-        rec = "조건부 추천: 특정 니치나 차별화 전략이 필수입니다."
-    else:
-        rec = "비추천: 경쟁이 과열되었거나 마진이 부족합니다."
-    return CategoryScoreResponse(
-        demand=result.demand,
-        competition=result.competition,
-        margin=result.margin,
-        trend=result.trend,
-        total=result.total,
-        recommendation=rec,
-    )
-
-
-import random as _random
-
-@router.get("/analyze")
-async def analyze_keyword(
-    keyword: str = Query(..., description="분석할 키워드"),
-    platform: str = Query("smartstore", description="플랫폼"),
-    region: str = Query("kr", description="지역"),
-):
-    """키워드만 입력하면 제품 검색 + 시장 점수를 자동 계산."""
-    crawlers = {
-        "smartstore": lambda: SmartStoreCrawler(),
-        "coupang": lambda: CoupangCrawler(),
-        "amazon": lambda: AmazonCrawler(region=region),
-    }
-    factory = crawlers.get(platform)
-    if not factory:
-        return {"error": "지원하지 않는 플랫폼"}
-    crawler = factory()
-    products = await crawler.crawl(keyword, page=1)
-
-    if not products:
-        return {"error": "검색 결과 없음"}
-
-    prices = [p.get("price", 0) for p in products if p.get("price", 0) > 0]
-    reviews = [p.get("review_count", 0) for p in products]
-    avg_price = sum(prices) / len(prices) if prices else 0
-    avg_review = sum(reviews) / len(reviews) if reviews else 0
-    max_review = max(reviews) if reviews else 0
-    min_price = min(prices) if prices else 0
-    max_price = max(prices) if prices else 0
-    seller_count = len(set(p.get("seller_name", "") for p in products))
-    low_review_top10 = sum(1 for p in products[:10] if p.get("review_count", 0) < 300)
-
-    est_sourcing = avg_price * _random.uniform(0.25, 0.4)
-    est_search_vol = int(avg_review * seller_count * _random.uniform(80, 150))
-    est_search_growth = _random.uniform(3, 25)
-    est_trend = _random.uniform(-0.1, 0.4)
-    est_sns_growth = _random.uniform(5, 50)
-
-    metrics = CategoryMetrics(
-        monthly_search_volume=est_search_vol,
-        search_volume_growth_pct=est_search_growth,
-        avg_review_count=int(avg_review),
-        seller_count=seller_count,
-        ad_ratio=_random.uniform(0.1, 0.35),
-        low_review_in_top10=low_review_top10,
-        avg_price=avg_price,
-        sourcing_cost=est_sourcing,
-        platform_fee_pct=0.055,
-        logistics_cost=3000,
-        trend_slope_6m=est_trend,
-        sns_mention_growth_pct=est_sns_growth,
-    )
-    result = score_category(metrics)
-    if result.total >= 70:
         rec = "강력 추천"
-        rec_detail = "높은 수요와 적절한 경쟁 수준으로 진입하기 좋은 시장입니다."
     elif result.total >= 50:
         rec = "추천"
-        rec_detail = "진입 가능하나 차별화 전략이 필요합니다."
     elif result.total >= 30:
         rec = "조건부 추천"
-        rec_detail = "특정 니치를 공략하거나 강한 차별화가 필수입니다."
     else:
         rec = "비추천"
-        rec_detail = "경쟁이 과열되었거나 마진이 부족합니다."
-
-    margin_pct = (avg_price - est_sourcing - avg_price * 0.055 - 3000) / avg_price * 100 if avg_price > 0 else 0
-
-    return {
-        "keyword": keyword,
-        "platform": platform,
-        "product_count": len(products),
-        "products": products[:10],
-        "market_summary": {
-            "avg_price": int(avg_price),
-            "min_price": int(min_price),
-            "max_price": int(max_price),
-            "avg_review": int(avg_review),
-            "max_review": max_review,
-            "seller_count": seller_count,
-            "low_review_top10": low_review_top10,
-            "est_margin_pct": round(margin_pct, 1),
-            "est_monthly_search": est_search_vol,
-        },
-        "scores": {
-            "demand": result.demand,
-            "competition": result.competition,
-            "margin": result.margin,
-            "trend": result.trend,
-            "total": result.total,
-        },
-        "recommendation": rec,
-        "recommendation_detail": rec_detail,
-    }
+    return CategoryScoreResponse(
+        demand=result.demand, competition=result.competition,
+        margin=result.margin, trend=result.trend,
+        total=result.total, recommendation=rec,
+    )
 
 
 class SearchProductsResponse(BaseModel):
@@ -163,9 +215,9 @@ class SearchProductsResponse(BaseModel):
 
 @router.get("/search", response_model=SearchProductsResponse)
 async def search_products(
-    keyword: str = Query(..., description="검색 키워드"),
-    platform: str = Query("smartstore", description="플랫폼: smartstore, coupang, amazon"),
-    region: str = Query("kr", description="지역: kr, us, jp, de"),
+    keyword: str = Query(...),
+    platform: str = Query("smartstore"),
+    region: str = Query("kr"),
     page: int = Query(1, ge=1),
 ):
     crawlers = {
@@ -183,8 +235,8 @@ async def search_products(
 
 @router.get("/search/sourcing", response_model=SearchProductsResponse)
 async def search_sourcing(
-    keyword: str = Query(..., description="소싱 검색 키워드"),
-    platform: str = Query("1688", description="플랫폼: 1688, alibaba"),
+    keyword: str = Query(...),
+    platform: str = Query("1688"),
 ):
     crawlers = {"1688": Alibaba1688Crawler, "alibaba": AlibabaCrawler}
     cls = crawlers.get(platform)
