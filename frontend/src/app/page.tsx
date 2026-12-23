@@ -32,14 +32,7 @@ export default function Home() {
         ))}
       </nav>
 
-      {tab === "analysis" && (
-        <>
-          <CategoryScorer />
-          <div className="section">
-            <ProductSearch />
-          </div>
-        </>
-      )}
+      {tab === "analysis" && <CategoryScorer />}
       {tab === "sourcing" && <MarginSimulator />}
       {tab === "content" && <ContentStudio />}
       {tab === "promo" && <PromoStudio />}

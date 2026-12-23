@@ -2,115 +2,210 @@
 
 import { useState } from "react";
 
-interface ScoreResult {
+interface MarketSummary {
+  avg_price: number;
+  min_price: number;
+  max_price: number;
+  avg_review: number;
+  max_review: number;
+  seller_count: number;
+  low_review_top10: number;
+  est_margin_pct: number;
+  est_monthly_search: number;
+}
+
+interface Scores {
   demand: number;
   competition: number;
   margin: number;
   trend: number;
   total: number;
+}
+
+interface AnalyzeResult {
+  keyword: string;
+  platform: string;
+  product_count: number;
+  products: any[];
+  market_summary: MarketSummary;
+  scores: Scores;
   recommendation: string;
+  recommendation_detail: string;
 }
 
 export default function CategoryScorer() {
-  const [form, setForm] = useState({
-    monthly_search_volume: 150000,
-    search_volume_growth_pct: 12,
-    avg_review_count: 180,
-    seller_count: 45,
-    ad_ratio: 0.25,
-    low_review_in_top10: 4,
-    avg_price: 29900,
-    sourcing_cost: 8000,
-    platform_fee_pct: 0.055,
-    logistics_cost: 3000,
-    trend_slope_6m: 0.2,
-    sns_mention_growth_pct: 35,
-  });
-  const [result, setResult] = useState<ScoreResult | null>(null);
+  const [keyword, setKeyword] = useState("");
+  const [platform, setPlatform] = useState("smartstore");
+  const [region, setRegion] = useState("kr");
+  const [result, setResult] = useState<AnalyzeResult | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const submit = async () => {
+  const analyze = async () => {
+    if (!keyword.trim()) return;
     setLoading(true);
     try {
-      const res = await fetch("/api/v1/market/score", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
-      });
-      setResult(await res.json());
-    } catch {
-      // offline demo fallback
-      const d = Math.min((form.monthly_search_volume / 500000) * 70 + (form.search_volume_growth_pct >= 15 ? 30 : 10), 100);
-      const c = Math.min(Math.max(0, 100 - form.avg_review_count / 50) * 0.4 + Math.max(0, 100 - form.seller_count / 20) * 0.3 + Math.max(0, 100 - form.ad_ratio * 200) * 0.3 + form.low_review_in_top10 * 10, 100);
-      const net = form.avg_price - form.sourcing_cost - form.avg_price * form.platform_fee_pct - form.logistics_cost;
-      const mp = net / form.avg_price;
-      const m = mp >= 0.5 ? 100 : mp >= 0.3 ? 70 + ((mp - 0.3) / 0.2) * 30 : mp >= 0.15 ? 30 + ((mp - 0.15) / 0.15) * 40 : Math.max((mp / 0.15) * 30, 0);
-      const t = Math.min(((form.trend_slope_6m / 0.5 + 1) / 2) * 70 + Math.min(form.sns_mention_growth_pct / 100, 1) * 30, 100);
-      const total = d * 0.3 + c * 0.25 + m * 0.25 + t * 0.2;
-      const rec = total >= 70 ? "강력 추천" : total >= 50 ? "추천" : total >= 30 ? "조건부 추천" : "비추천";
-      setResult({ demand: +d.toFixed(1), competition: +c.toFixed(1), margin: +m.toFixed(1), trend: +t.toFixed(1), total: +total.toFixed(1), recommendation: rec });
-    }
+      const res = await fetch(
+        `/api/v1/market/analyze?keyword=${encodeURIComponent(keyword)}&platform=${platform}&region=${region}`
+      );
+      const data = await res.json();
+      if (!data.error) setResult(data);
+    } catch {}
     setLoading(false);
   };
 
-  const fields: { key: keyof typeof form; label: string; step?: number }[] = [
-    { key: "monthly_search_volume", label: "월간 검색량" },
-    { key: "search_volume_growth_pct", label: "검색량 증가율 (%)" },
-    { key: "avg_review_count", label: "상위50 평균 리뷰수" },
-    { key: "seller_count", label: "셀러 수" },
-    { key: "ad_ratio", label: "광고 비율 (0~1)", step: 0.05 },
-    { key: "low_review_in_top10", label: "TOP10 중 리뷰<300 수" },
-    { key: "avg_price", label: "평균 판매가 (원)" },
-    { key: "sourcing_cost", label: "소싱 원가 (원)" },
-    { key: "platform_fee_pct", label: "플랫폼 수수료율", step: 0.01 },
-    { key: "logistics_cost", label: "물류비 (원)" },
-    { key: "trend_slope_6m", label: "6개월 트렌드 기울기", step: 0.1 },
-    { key: "sns_mention_growth_pct", label: "SNS 언급량 증가율 (%)" },
-  ];
-
-  const scoreColor = (v: number) => (v >= 70 ? "score-high" : v >= 40 ? "score-mid" : "score-low");
+  const scoreColor = (v: number) =>
+    v >= 70 ? "score-high" : v >= 40 ? "score-mid" : "score-low";
+  const badgeClass = (v: number) =>
+    v >= 70 ? "badge-green" : v >= 40 ? "badge-yellow" : "badge-red";
+  const recEmoji = (r: string) =>
+    r === "강력 추천" ? "🟢" : r === "추천" ? "🔵" : r === "조건부 추천" ? "🟡" : "🔴";
 
   return (
     <div>
-      <h2 style={{ fontSize: 18, marginBottom: 16 }}>카테고리 스코어링</h2>
-      <div className="grid grid-4" style={{ marginBottom: 16 }}>
-        {fields.map((f) => (
-          <label key={f.key} style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
-            <span style={{ color: "var(--text-secondary)" }}>{f.label}</span>
-            <input
-              type="number"
-              step={f.step || 1}
-              value={form[f.key]}
-              onChange={(e) => setForm({ ...form, [f.key]: +e.target.value })}
-            />
-          </label>
-        ))}
+      <h2 style={{ fontSize: 18, marginBottom: 8 }}>시장 분석</h2>
+      <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 16 }}>
+        키워드를 입력하면 실시간 시장 데이터를 수집하고 진입 가능성을 자동 분석합니다.
+      </p>
+
+      <div style={{ display: "flex", gap: 8, marginBottom: 24 }}>
+        <input
+          placeholder="분석할 키워드 입력 (예: 블루투스 이어폰)"
+          value={keyword}
+          onChange={(e) => setKeyword(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && analyze()}
+          style={{ flex: 1, fontSize: 15, padding: "10px 14px" }}
+        />
+        <select value={platform} onChange={(e) => setPlatform(e.target.value)}>
+          <option value="smartstore">스마트스토어</option>
+          <option value="coupang">쿠팡</option>
+          <option value="amazon">Amazon</option>
+        </select>
+        <select value={region} onChange={(e) => setRegion(e.target.value)}>
+          <option value="kr">한국</option>
+          <option value="us">미국</option>
+          <option value="jp">일본</option>
+        </select>
+        <button onClick={analyze} disabled={loading} style={{ padding: "10px 24px", fontSize: 15 }}>
+          {loading ? "분석 중..." : "분석하기"}
+        </button>
       </div>
-      <button onClick={submit} disabled={loading}>
-        {loading ? "분석 중..." : "카테고리 분석"}
-      </button>
 
       {result && (
-        <div className="grid grid-4" style={{ marginTop: 20 }}>
-          {(["demand", "competition", "margin", "trend"] as const).map((k) => (
-            <div className="card" key={k}>
-              <h2>{{ demand: "수요 점수", competition: "경쟁 점수", margin: "마진 점수", trend: "트렌드 점수" }[k]}</h2>
-              <div className="value">{result[k]}</div>
-              <div className="score-bar" style={{ marginTop: 8 }}>
-                <div className={`fill ${scoreColor(result[k])}`} style={{ width: `${result[k]}%` }} />
+        <>
+          {/* 종합 판정 */}
+          <div
+            className="card"
+            style={{
+              marginBottom: 20,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+            }}
+          >
+            <div>
+              <div style={{ fontSize: 14, color: "var(--text-secondary)", marginBottom: 4 }}>
+                "{result.keyword}" 시장 종합 판정
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <span style={{ fontSize: 42, fontWeight: 700 }}>{result.scores.total}</span>
+                <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>/ 100</span>
+                <span
+                  className={`badge ${badgeClass(result.scores.total)}`}
+                  style={{ fontSize: 15, padding: "4px 14px" }}
+                >
+                  {recEmoji(result.recommendation)} {result.recommendation}
+                </span>
+              </div>
+              <div style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: 6 }}>
+                {result.recommendation_detail}
               </div>
             </div>
-          ))}
-          <div className="card" style={{ gridColumn: "span 4" }}>
-            <h2>종합 점수</h2>
-            <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-              <span className="value">{result.total}</span>
-              <span className={`badge ${result.total >= 70 ? "badge-green" : result.total >= 40 ? "badge-yellow" : "badge-red"}`}>
-                {result.recommendation}
-              </span>
+            <div style={{ textAlign: "right", fontSize: 13, color: "var(--text-secondary)" }}>
+              <div>검색된 상품: {result.product_count}개</div>
+              <div>플랫폼: {result.platform}</div>
             </div>
           </div>
-        </div>
+
+          {/* 4개 점수 카드 */}
+          <div className="grid grid-4" style={{ marginBottom: 20 }}>
+            {([
+              { key: "demand" as const, label: "수요", icon: "📈", desc: "검색량과 성장률 기반" },
+              { key: "competition" as const, label: "경쟁", icon: "⚔️", desc: "셀러 수, 리뷰 밀도 기반" },
+              { key: "margin" as const, label: "마진", icon: "💰", desc: "판매가 대비 예상 순이익" },
+              { key: "trend" as const, label: "트렌드", icon: "🔥", desc: "성장 추세, SNS 반응" },
+            ]).map((s) => (
+              <div className="card" key={s.key}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <h2 style={{ margin: 0 }}>{s.icon} {s.label}</h2>
+                  <span style={{ fontSize: 24, fontWeight: 700 }}>{result.scores[s.key]}</span>
+                </div>
+                <div className="score-bar" style={{ marginTop: 10 }}>
+                  <div
+                    className={`fill ${scoreColor(result.scores[s.key])}`}
+                    style={{ width: `${result.scores[s.key]}%`, transition: "width 0.5s" }}
+                  />
+                </div>
+                <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 6 }}>{s.desc}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* 시장 요약 */}
+          <div className="grid grid-3" style={{ marginBottom: 20 }}>
+            <div className="card">
+              <h2>평균 판매가</h2>
+              <div className="value">{result.market_summary.avg_price.toLocaleString()}원</div>
+              <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 4 }}>
+                {result.market_summary.min_price.toLocaleString()} ~ {result.market_summary.max_price.toLocaleString()}원
+              </div>
+            </div>
+            <div className="card">
+              <h2>예상 마진율</h2>
+              <div className="value" style={{ color: result.market_summary.est_margin_pct >= 30 ? "var(--green)" : result.market_summary.est_margin_pct >= 15 ? "var(--yellow)" : "var(--red)" }}>
+                {result.market_summary.est_margin_pct}%
+              </div>
+              <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 4 }}>
+                수수료 5.5% + 물류비 3,000원 반영
+              </div>
+            </div>
+            <div className="card">
+              <h2>경쟁 셀러 수</h2>
+              <div className="value">{result.market_summary.seller_count}개</div>
+              <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 4 }}>
+                TOP10 중 리뷰 300 미만: {result.market_summary.low_review_top10}개 (진입 기회)
+              </div>
+            </div>
+          </div>
+
+          {/* 상품 목록 */}
+          <div className="card" style={{ overflow: "auto" }}>
+            <h2>TOP 10 상품</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>상품명</th>
+                  <th style={{ textAlign: "right" }}>가격</th>
+                  <th style={{ textAlign: "right" }}>리뷰 수</th>
+                  <th>셀러</th>
+                </tr>
+              </thead>
+              <tbody>
+                {result.products.map((p: any, i: number) => (
+                  <tr key={i}>
+                    <td style={{ color: "var(--text-secondary)" }}>{i + 1}</td>
+                    <td style={{ maxWidth: 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {p.name}
+                    </td>
+                    <td style={{ textAlign: "right" }}>{(p.price || 0).toLocaleString()}원</td>
+                    <td style={{ textAlign: "right" }}>{(p.review_count || 0).toLocaleString()}</td>
+                    <td>{p.seller_name || "-"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </div>
   );
