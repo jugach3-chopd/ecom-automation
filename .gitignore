@@ -1,0 +1,17 @@
+node_modules/
+__pycache__/
+venv/
+.next/
+*.pyc
+.env
+
+# Non-project directories
+ComfyUI/
+Python312/
+models/
+work/
+deploy/
+메모장복구/
+dl.log
+dl_models.sh
+christmas-tree.html

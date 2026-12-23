@@ -1,0 +1,37 @@
+from pydantic_settings import BaseSettings
+
+
+class Settings(BaseSettings):
+    app_name: str = "EcomAutomation"
+    database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/ecom_auto"
+    redis_url: str = "redis://localhost:6379/0"
+
+    # Proxy settings
+    proxy_provider: str = "brightdata"  # brightdata | oxylabs
+    proxy_api_key: str = ""
+    proxy_zones: dict[str, str] = {
+        "us": "us_residential",
+        "jp": "jp_residential",
+        "cn": "cn_residential",
+        "vn": "vn_residential",
+        "de": "de_residential",
+    }
+
+    # Crawling
+    crawl_request_delay_min: float = 2.0
+    crawl_request_delay_max: float = 8.0
+    crawl_max_requests_per_ip_per_day: int = 500
+    captcha_alert_threshold: float = 0.05
+
+    # API Keys
+    anthropic_api_key: str = ""
+    naver_api_client_id: str = ""
+    naver_api_client_secret: str = ""
+
+    # Scheduling
+    timezone: str = "Asia/Seoul"
+
+    model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
+
+
+settings = Settings()
