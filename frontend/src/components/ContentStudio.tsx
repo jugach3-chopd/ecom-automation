@@ -7,10 +7,12 @@ export default function ContentStudio() {
   const [category, setCategory] = useState("electronics");
   const [platform, setPlatform] = useState("smartstore");
   const [loading, setLoading] = useState(false);
+  const [activeSection, setActiveSection] = useState("thumbnail");
 
   const [analysisResult, setAnalysisResult] = useState<any>(null);
   const [thumbnailVariants, setThumbnailVariants] = useState<any[]>([]);
   const [detailHtml, setDetailHtml] = useState("");
+  const [detailSections, setDetailSections] = useState<string[]>([]);
   const [copyResult, setCopyResult] = useState<any>(null);
 
   const generateAll = async () => {
@@ -18,7 +20,6 @@ export default function ContentStudio() {
     setLoading(true);
     const keywords = product.split(" ");
 
-    // Run all 4 API calls in parallel
     const [analysisRes, thumbRes, detailRes, copyRes] = await Promise.allSettled([
       fetch("/api/v1/content/analyze", {
         method: "POST",
@@ -54,173 +55,367 @@ export default function ContentStudio() {
 
     if (analysisRes.status === "fulfilled") setAnalysisResult(analysisRes.value);
     if (thumbRes.status === "fulfilled") setThumbnailVariants(thumbRes.value.variants || []);
-    if (detailRes.status === "fulfilled") setDetailHtml(detailRes.value.html || "");
+    if (detailRes.status === "fulfilled") {
+      setDetailHtml(detailRes.value.html || "");
+      setDetailSections(detailRes.value.sections || []);
+    }
     if (copyRes.status === "fulfilled") setCopyResult(copyRes.value);
-
+    setActiveSection("thumbnail");
     setLoading(false);
   };
+
+  const hasResult = thumbnailVariants.length > 0 || detailHtml || copyResult;
+
+  const sections = [
+    { key: "thumbnail", label: "썸네일 디자인" },
+    { key: "copy", label: "판매 카피" },
+    { key: "detail", label: "상세페이지" },
+    { key: "seo", label: "SEO/태그" },
+  ];
+
+  const sectionLabels: Record<string, string> = {
+    hero: "히어로 이미지", usp_3: "핵심 USP", spec: "상세 스펙", scenario: "사용 시나리오",
+    comparison: "경쟁 비교", review_highlight: "리뷰", certification: "인증", bundle: "구성품",
+    qa: "Q&A", cta: "구매 유도",
+  };
+
+  const platformRules: Record<string, { title: number; tags: number; desc: number; tips: string }> = {
+    smartstore: { title: 100, tags: 10, desc: 5000, tips: "네이버 검색 최적화: 주요 키워드를 제목 앞부분에 배치" },
+    coupang: { title: 100, tags: 0, desc: 3000, tips: "카테고리+브랜드+특징+규격 순서로 제목 작성" },
+    amazon: { title: 200, tags: 7, desc: 2000, tips: "Backend keywords 활용, 제목에 핵심 스펙 포함" },
+  };
+
+  const rules = platformRules[platform] || platformRules.smartstore;
 
   return (
     <div>
       <h2 style={{ fontSize: 18, marginBottom: 8 }}>제품 콘텐츠 생성</h2>
       <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 16 }}>
-        제품명만 입력하면 썸네일, 상세페이지, 판매 카피를 한꺼번에 자동 생성합니다.
+        제품명을 입력하면 썸네일 A/B/C, 판매 카피, 상세페이지, SEO 태그를 한꺼번에 생성합니다.
       </p>
 
-      <div style={{ display: "flex", gap: 8, marginBottom: 24 }}>
-        <input
-          placeholder="제품명 입력 (예: 무선 블루투스 이어폰)"
-          value={product}
-          onChange={(e) => setProduct(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && generateAll()}
-          style={{ flex: 1, fontSize: 15, padding: "10px 14px" }}
-        />
-        <select value={category} onChange={(e) => setCategory(e.target.value)}>
-          <option value="electronics">전자제품</option>
-          <option value="fashion">패션</option>
-          <option value="food">식품</option>
-          <option value="beauty">뷰티</option>
-          <option value="home">홈/리빙</option>
-        </select>
-        <select value={platform} onChange={(e) => setPlatform(e.target.value)}>
-          <option value="smartstore">스마트스토어</option>
-          <option value="coupang">쿠팡</option>
-          <option value="amazon">Amazon</option>
-        </select>
-        <button onClick={generateAll} disabled={loading} style={{ padding: "10px 24px", fontSize: 15 }}>
-          {loading ? "생성 중..." : "콘텐츠 생성"}
-        </button>
+      {/* Input */}
+      <div className="card" style={{ marginBottom: 20 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr auto auto auto", gap: 8, alignItems: "flex-end" }}>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+            <span style={{ color: "var(--text-secondary)" }}>제품명</span>
+            <input
+              placeholder="예: 무선 블루투스 이어폰"
+              value={product}
+              onChange={(e) => setProduct(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && generateAll()}
+              style={{ fontSize: 15, padding: "10px 14px" }}
+            />
+          </label>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+            <span style={{ color: "var(--text-secondary)" }}>카테고리</span>
+            <select value={category} onChange={(e) => setCategory(e.target.value)} style={{ padding: "10px 14px" }}>
+              <option value="electronics">전자제품</option>
+              <option value="fashion">패션</option>
+              <option value="food">식품</option>
+              <option value="beauty">뷰티</option>
+              <option value="home">홈/리빙</option>
+            </select>
+          </label>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+            <span style={{ color: "var(--text-secondary)" }}>플랫폼</span>
+            <select value={platform} onChange={(e) => setPlatform(e.target.value)} style={{ padding: "10px 14px" }}>
+              <option value="smartstore">스마트스토어</option>
+              <option value="coupang">쿠팡</option>
+              <option value="amazon">Amazon</option>
+            </select>
+          </label>
+          <button onClick={generateAll} disabled={loading} style={{ padding: "10px 24px", fontSize: 15 }}>
+            {loading ? "생성 중..." : "콘텐츠 생성"}
+          </button>
+        </div>
       </div>
 
-      {(thumbnailVariants.length > 0 || detailHtml || copyResult) && (
+      {hasResult && (
         <>
-          {/* TOP30 패턴 분석 요약 */}
-          {analysisResult && (
-            <div className="card" style={{ marginBottom: 20 }}>
-              <h2>시장 콘텐츠 패턴 분석</h2>
-              <div style={{ display: "flex", gap: 24, fontSize: 13 }}>
-                <div>
-                  <span style={{ color: "var(--text-secondary)" }}>추천 템플릿: </span>
-                  <strong>{analysisResult.recommended_template}</strong>
-                </div>
-                <div>
-                  <span style={{ color: "var(--text-secondary)" }}>배지: </span>
-                  <span className={`badge ${analysisResult.thumbnail_pattern?.has_badge ? "badge-green" : "badge-yellow"}`}>
-                    {analysisResult.thumbnail_pattern?.has_badge ? "사용" : "미사용"}
-                  </span>
-                </div>
-                <div>
-                  <span style={{ color: "var(--text-secondary)" }}>상세페이지 섹션: </span>
-                  <strong>{analysisResult.detail_page_pattern?.total_sections}개</strong>
-                </div>
-                <div>
-                  <span style={{ color: "var(--text-secondary)" }}>카피 톤: </span>
-                  <strong>{analysisResult.copy_pattern?.emotion_type}</strong>
-                </div>
-              </div>
-            </div>
-          )}
+          {/* Section tabs */}
+          <div style={{ display: "flex", gap: 4, marginBottom: 20, borderBottom: "1px solid var(--border)", paddingBottom: 8 }}>
+            {sections.map((s) => (
+              <button key={s.key} onClick={() => setActiveSection(s.key)} style={{
+                background: activeSection === s.key ? "var(--accent)" : "transparent",
+                color: activeSection === s.key ? "#fff" : "var(--text-secondary)",
+                fontSize: 13, padding: "6px 14px", border: "none", borderRadius: 6, cursor: "pointer",
+              }}>
+                {s.label}
+              </button>
+            ))}
+          </div>
 
-          {/* 썸네일 A/B/C */}
-          {thumbnailVariants.length > 0 && (
-            <div style={{ marginBottom: 20 }}>
-              <h3 style={{ fontSize: 16, marginBottom: 12 }}>썸네일 A/B/C 변형</h3>
-              <div className="grid grid-3">
-                {thumbnailVariants.map((v) => (
-                  <div className="card" key={v.variant}>
-                    <h2>
-                      변형 {v.variant} — {v.style}
-                      {v.text_overlay?.badge_text && (
-                        <span className="badge badge-green" style={{ marginLeft: 8 }}>
-                          {v.text_overlay.badge_text}
-                        </span>
-                      )}
-                    </h2>
-                    <div
-                      style={{
-                        background: "var(--surface-2)",
-                        borderRadius: 8,
-                        height: 160,
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        marginBottom: 8,
-                        fontSize: 12,
-                        color: "var(--text-secondary)",
-                      }}
-                    >
-                      {v.dimensions?.[0]}x{v.dimensions?.[1]} 이미지 생성 영역
+          {/* === THUMBNAIL === */}
+          {activeSection === "thumbnail" && thumbnailVariants.length > 0 && (
+            <>
+              {/* Pattern analysis summary */}
+              {analysisResult && (
+                <div className="card" style={{ marginBottom: 20 }}>
+                  <h2>시장 콘텐츠 패턴 분석</h2>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 16, fontSize: 13 }}>
+                    <div>
+                      <div style={{ color: "var(--text-secondary)", marginBottom: 4 }}>추천 템플릿</div>
+                      <strong>{analysisResult.recommended_template?.replace(/_/g, " ")}</strong>
                     </div>
-                    {v.text_overlay?.main_text && (
-                      <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                        텍스트: {v.text_overlay.main_text}
+                    <div>
+                      <div style={{ color: "var(--text-secondary)", marginBottom: 4 }}>배지 사용</div>
+                      <span className={`badge ${analysisResult.thumbnail_pattern?.has_badge ? "badge-green" : "badge-yellow"}`}>
+                        {analysisResult.thumbnail_pattern?.has_badge ? "권장" : "선택"}
+                      </span>
+                    </div>
+                    <div>
+                      <div style={{ color: "var(--text-secondary)", marginBottom: 4 }}>상세페이지 섹션</div>
+                      <strong>{analysisResult.detail_page_pattern?.total_sections || 0}개 권장</strong>
+                    </div>
+                    <div>
+                      <div style={{ color: "var(--text-secondary)", marginBottom: 4 }}>카피 톤</div>
+                      <strong>{analysisResult.copy_pattern?.emotion_type || "전문적"}</strong>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Thumbnail A/B/C cards */}
+              <div className="grid grid-3">
+                {thumbnailVariants.map((v: any) => (
+                  <div className="card" key={v.variant}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                      <h2 style={{ margin: 0 }}>
+                        변형 {v.variant}
+                        <span className="badge badge-green" style={{ marginLeft: 8 }}>{v.text_overlay?.elements?.[1]?.text || ""}</span>
+                      </h2>
+                      <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>{v.style?.replace(/_/g, " ")}</span>
+                    </div>
+                    {/* Image placeholder */}
+                    <div style={{
+                      background: "linear-gradient(135deg, var(--surface-2), var(--border))",
+                      borderRadius: 8, aspectRatio: "1/1", display: "flex", flexDirection: "column",
+                      alignItems: "center", justifyContent: "center", marginBottom: 12, position: "relative", overflow: "hidden",
+                    }}>
+                      <div style={{ fontSize: 48, marginBottom: 8 }}>
+                        {category === "fashion" ? "👕" : category === "food" ? "🍜" : category === "beauty" ? "💄" : category === "home" ? "🏠" : "📱"}
                       </div>
-                    )}
+                      <div style={{ fontSize: 16, fontWeight: 700, textAlign: "center", padding: "0 20px" }}>
+                        {v.text_overlay?.elements?.[0]?.text || product}
+                      </div>
+                      <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 4 }}>
+                        {v.dimensions?.[0]}x{v.dimensions?.[1]}
+                      </div>
+                      {/* Badge overlay */}
+                      {v.text_overlay?.elements?.[1] && (
+                        <div style={{
+                          position: "absolute", top: 12, left: 12, background: v.text_overlay.elements[1].bg_color || "var(--accent)",
+                          color: "#fff", padding: "4px 12px", borderRadius: 4, fontSize: 12, fontWeight: 700,
+                        }}>
+                          {v.text_overlay.elements[1].text}
+                        </div>
+                      )}
+                    </div>
+                    {/* Concept & color palette */}
+                    <div style={{ fontSize: 12 }}>
+                      <div style={{ marginBottom: 6 }}>
+                        <span style={{ color: "var(--text-secondary)" }}>컨셉: </span>
+                        <strong>{v.concept}</strong>
+                      </div>
+                      <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                        <span style={{ color: "var(--text-secondary)" }}>컬러: </span>
+                        {(v.text_overlay?.elements?.[0]?.stroke_color ? [v.text_overlay.elements[0].stroke_color, v.text_overlay.elements[0].color, v.text_overlay.elements[1]?.bg_color] : ["#fff", "#333", "#FF6B35"]).filter(Boolean).map((c: string, i: number) => (
+                          <div key={i} style={{ width: 16, height: 16, borderRadius: 3, background: c, border: "1px solid var(--border)" }} />
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 ))}
               </div>
+            </>
+          )}
+
+          {/* === COPY === */}
+          {activeSection === "copy" && copyResult?.copy && (
+            <div className="grid grid-2">
+              {/* Main copy */}
+              <div className="card">
+                <h2>판매 제목 & 카피</h2>
+                <div style={{ display: "flex", flexDirection: "column", gap: 16, fontSize: 14 }}>
+                  <div>
+                    <div style={{ fontSize: 11, color: "var(--text-secondary)", marginBottom: 4 }}>
+                      제목 ({copyResult.copy.title?.length || 0}/{rules.title}자)
+                    </div>
+                    <div style={{ fontSize: 18, fontWeight: 700, padding: 12, background: "var(--surface-2)", borderRadius: 8 }}>
+                      {copyResult.copy.title}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, color: "var(--text-secondary)", marginBottom: 4 }}>부제목</div>
+                    <div style={{ fontSize: 15, padding: 12, background: "var(--surface-2)", borderRadius: 8 }}>
+                      {copyResult.copy.sub_title}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, color: "var(--text-secondary)", marginBottom: 4 }}>상세 설명</div>
+                    <div style={{ fontSize: 13, padding: 12, background: "var(--surface-2)", borderRadius: 8, whiteSpace: "pre-wrap", maxHeight: 200, overflow: "auto" }}>
+                      {copyResult.copy.description}
+                    </div>
+                  </div>
+                  <div style={{
+                    background: "var(--accent)", color: "white", padding: "10px 20px",
+                    borderRadius: 8, fontWeight: 600, textAlign: "center", fontSize: 15,
+                  }}>
+                    {copyResult.copy.cta_text}
+                  </div>
+                </div>
+              </div>
+
+              {/* Bullet points & platform rules */}
+              <div>
+                <div className="card" style={{ marginBottom: 16 }}>
+                  <h2>핵심 셀링포인트</h2>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    {copyResult.copy.bullet_points?.map((bp: string, i: number) => (
+                      <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13 }}>
+                        <span style={{ color: "var(--green)", fontWeight: 700, flexShrink: 0 }}>✓</span>
+                        <span>{bp}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className="card">
+                  <h2>플랫폼 가이드라인</h2>
+                  <div style={{ fontSize: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between" }}>
+                      <span style={{ color: "var(--text-secondary)" }}>제목 길이</span>
+                      <span className={`badge ${(copyResult.copy.title?.length || 0) <= rules.title ? "badge-green" : "badge-red"}`}>
+                        {copyResult.copy.title?.length || 0}/{rules.title}자
+                      </span>
+                    </div>
+                    {rules.tags > 0 && (
+                      <div style={{ display: "flex", justifyContent: "space-between" }}>
+                        <span style={{ color: "var(--text-secondary)" }}>태그 수</span>
+                        <span className={`badge ${(copyResult.copy.tags?.length || 0) <= rules.tags ? "badge-green" : "badge-red"}`}>
+                          {copyResult.copy.tags?.length || 0}/{rules.tags}개
+                        </span>
+                      </div>
+                    )}
+                    <div style={{ display: "flex", justifyContent: "space-between" }}>
+                      <span style={{ color: "var(--text-secondary)" }}>설명 길이</span>
+                      <span className={`badge ${(copyResult.copy.description?.length || 0) <= rules.desc ? "badge-green" : "badge-red"}`}>
+                        {copyResult.copy.description?.length || 0}/{rules.desc}자
+                      </span>
+                    </div>
+                    <div style={{ marginTop: 8, padding: 8, background: "var(--surface-2)", borderRadius: 6, fontSize: 11, color: "var(--text-secondary)" }}>
+                      💡 {rules.tips}
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 
-          {/* AI 카피 */}
-          {copyResult?.copy && (
-            <div className="card" style={{ marginBottom: 20 }}>
-              <h3 style={{ fontSize: 16, marginBottom: 12 }}>AI 판매 카피</h3>
-              <div style={{ fontSize: 14, display: "flex", flexDirection: "column", gap: 10 }}>
-                <div>
-                  <span style={{ color: "var(--text-secondary)", fontSize: 12 }}>제목</span>
-                  <div style={{ fontWeight: 700, fontSize: 16 }}>{copyResult.copy.title}</div>
+          {/* === DETAIL PAGE === */}
+          {activeSection === "detail" && detailHtml && (
+            <div className="grid grid-2">
+              {/* Section list */}
+              <div className="card">
+                <h2>상세페이지 구성 ({detailSections.length}개 섹션)</h2>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  {detailSections.map((s, i) => (
+                    <div key={s} style={{
+                      display: "flex", alignItems: "center", gap: 10, padding: "8px 12px",
+                      background: "var(--surface-2)", borderRadius: 6, fontSize: 13,
+                    }}>
+                      <span style={{ color: "var(--accent)", fontWeight: 700, fontSize: 11, width: 20 }}>{i + 1}</span>
+                      <span style={{ flex: 1 }}>{sectionLabels[s] || s}</span>
+                      <span className="badge badge-green" style={{ fontSize: 10 }}>포함</span>
+                    </div>
+                  ))}
                 </div>
-                <div>
-                  <span style={{ color: "var(--text-secondary)", fontSize: 12 }}>부제목</span>
-                  <div>{copyResult.copy.sub_title}</div>
+                <div style={{ marginTop: 12, fontSize: 11, color: "var(--text-secondary)" }}>
+                  카테고리({category})에 최적화된 섹션 구성입니다.
                 </div>
-                <div>
-                  <span style={{ color: "var(--text-secondary)", fontSize: 12 }}>주요 포인트</span>
-                  <ul style={{ margin: "4px 0 0 20px", fontSize: 13 }}>
-                    {copyResult.copy.bullet_points?.map((bp: string, i: number) => (
-                      <li key={i}>{bp}</li>
-                    ))}
-                  </ul>
+              </div>
+              {/* Preview */}
+              <div className="card">
+                <h2>미리보기</h2>
+                <div style={{
+                  background: "#fff", borderRadius: 8, overflow: "auto", maxHeight: 600, border: "1px solid var(--border)",
+                }} dangerouslySetInnerHTML={{ __html: detailHtml }} />
+              </div>
+            </div>
+          )}
+
+          {/* === SEO / TAGS === */}
+          {activeSection === "seo" && copyResult?.copy && (
+            <>
+              <div className="grid grid-2" style={{ marginBottom: 20 }}>
+                <div className="card">
+                  <h2>SEO 제목</h2>
+                  <div style={{ fontSize: 16, fontWeight: 600, padding: 12, background: "var(--surface-2)", borderRadius: 8, marginBottom: 12 }}>
+                    {copyResult.copy.seo_title}
+                  </div>
+                  <h2>SEO 메타 설명</h2>
+                  <div style={{ fontSize: 13, padding: 12, background: "var(--surface-2)", borderRadius: 8, color: "var(--text-secondary)" }}>
+                    {copyResult.copy.seo_description}
+                  </div>
+                  <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 8 }}>
+                    {copyResult.copy.seo_description?.length || 0}/160자
+                  </div>
                 </div>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                <div className="card">
+                  <h2>검색 미리보기</h2>
+                  <div style={{ padding: 16, background: "#fff", borderRadius: 8, border: "1px solid #ddd" }}>
+                    <div style={{ color: "#1a0dab", fontSize: 16, fontWeight: 500, marginBottom: 4, cursor: "pointer" }}>
+                      {copyResult.copy.seo_title}
+                    </div>
+                    <div style={{ color: "#006621", fontSize: 13, marginBottom: 4 }}>
+                      {platform === "smartstore" ? "smartstore.naver.com" : platform === "coupang" ? "www.coupang.com" : "www.amazon.com"} › ...
+                    </div>
+                    <div style={{ color: "#545454", fontSize: 13, lineHeight: 1.5 }}>
+                      {copyResult.copy.seo_description}
+                    </div>
+                  </div>
+                </div>
+              </div>
+              {/* Tags */}
+              <div className="card">
+                <h2>판매 태그 ({copyResult.copy.tags?.length || 0}개)</h2>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
                   {copyResult.copy.tags?.map((t: string, i: number) => (
-                    <span key={i} className="badge badge-green">
+                    <span key={i} style={{
+                      padding: "6px 14px", background: "var(--surface-2)", borderRadius: 20,
+                      fontSize: 13, border: "1px solid var(--border)", cursor: "pointer",
+                    }}>
                       #{t}
                     </span>
                   ))}
                 </div>
-                <div
-                  style={{
-                    background: "var(--accent)",
-                    color: "white",
-                    padding: "8px 16px",
-                    borderRadius: 8,
-                    display: "inline-block",
-                    fontWeight: 600,
-                    alignSelf: "flex-start",
-                  }}
-                >
-                  {copyResult.copy.cta_text}
+                {/* Keyword density */}
+                <h2>키워드 포함 현황</h2>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  {product.split(" ").filter(Boolean).map((kw, i) => {
+                    const title = copyResult.copy.title || "";
+                    const desc = copyResult.copy.description || "";
+                    const inTitle = title.includes(kw);
+                    const inDesc = desc.includes(kw);
+                    const inTags = copyResult.copy.tags?.some((t: string) => t.includes(kw));
+                    return (
+                      <div key={i} style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 13 }}>
+                        <strong style={{ width: 100 }}>{kw}</strong>
+                        <span className={`badge ${inTitle ? "badge-green" : "badge-red"}`} style={{ fontSize: 10 }}>
+                          제목 {inTitle ? "✓" : "✗"}
+                        </span>
+                        <span className={`badge ${inDesc ? "badge-green" : "badge-red"}`} style={{ fontSize: 10 }}>
+                          설명 {inDesc ? "✓" : "✗"}
+                        </span>
+                        <span className={`badge ${inTags ? "badge-green" : "badge-red"}`} style={{ fontSize: 10 }}>
+                          태그 {inTags ? "✓" : "✗"}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
-            </div>
-          )}
-
-          {/* 상세페이지 */}
-          {detailHtml && (
-            <div className="card">
-              <h3 style={{ fontSize: 16, marginBottom: 12 }}>상세페이지 미리보기</h3>
-              <div
-                style={{
-                  background: "#fff",
-                  borderRadius: 8,
-                  overflow: "auto",
-                  maxHeight: 500,
-                }}
-                dangerouslySetInnerHTML={{ __html: detailHtml }}
-              />
-            </div>
+            </>
           )}
         </>
       )}
