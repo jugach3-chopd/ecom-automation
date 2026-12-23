@@ -1,5 +1,6 @@
 """Base crawler with proxy rotation and locale emulation."""
 
+import asyncio
 import random
 import time
 from abc import ABC, abstractmethod
@@ -108,8 +109,8 @@ class BaseCrawler(ABC):
         }
 
     async def _request(self, url: str, method: str = "GET", **kwargs) -> httpx.Response:
-        delay = random.uniform(settings.crawl_request_delay_min, settings.crawl_request_delay_max)
-        time.sleep(delay)
+        delay = random.uniform(0.1, 0.5)
+        await asyncio.sleep(delay)
 
         proxy_url = self.proxy.get_proxy_url()
         self.stats.requests += 1
@@ -118,7 +119,7 @@ class BaseCrawler(ABC):
         async with httpx.AsyncClient(
             proxy=proxy_url,
             headers=self._headers(),
-            timeout=30,
+            timeout=httpx.Timeout(3, connect=2),
             follow_redirects=True,
         ) as client:
             resp = await client.request(method, url, **kwargs)
