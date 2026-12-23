@@ -1,4 +1,4 @@
-"""Sourcing API endpoints."""
+"""Sourcing API endpoints — advanced version."""
 
 from fastapi import APIRouter
 from pydantic import BaseModel
@@ -9,7 +9,10 @@ from app.services.sourcing import (
     compare_sources,
     to_krw,
     MarginSimulation,
+    full_margin_analysis,
+    EXCHANGE_RATES,
 )
+from app.crawlers.alibaba_1688 import Alibaba1688Crawler, AlibabaCrawler
 
 router = APIRouter(prefix="/sourcing", tags=["sourcing"])
 
@@ -36,6 +39,44 @@ async def calc_margin(req: MarginRequest):
         ad_cost_ratio=req.ad_cost_ratio,
     )
     return MarginResponse(simulations=[s.__dict__ for s in sims])
+
+
+class FullAnalysisRequest(BaseModel):
+    selling_price_krw: float
+    sourcing_cost_krw: float
+    platform: str = "smartstore"
+    logistics_cost_krw: float = 3000
+    ad_cost_ratio: float = 0.10
+    monthly_sales: int = 100
+    initial_inventory: int = 100
+
+
+@router.post("/analyze")
+async def analyze_margin(req: FullAnalysisRequest):
+    """Full margin analysis with breakeven, volume pricing, and projections."""
+    result = full_margin_analysis(
+        selling_price=req.selling_price_krw,
+        sourcing_cost=req.sourcing_cost_krw,
+        platform=req.platform,
+        logistics=req.logistics_cost_krw,
+        ad_ratio=req.ad_cost_ratio,
+        monthly_sales=req.monthly_sales,
+        initial_inventory=req.initial_inventory,
+    )
+    result["exchange_rates"] = EXCHANGE_RATES
+    return result
+
+
+@router.get("/search")
+async def search_sourcing(keyword: str, platform: str = "1688"):
+    """Search sourcing platforms for products."""
+    crawlers = {"1688": Alibaba1688Crawler, "alibaba": AlibabaCrawler}
+    cls = crawlers.get(platform)
+    if not cls:
+        return {"products": [], "platform": platform}
+    crawler = cls()
+    products = await crawler.crawl(keyword)
+    return {"products": products, "platform": platform, "count": len(products)}
 
 
 class CompareRequest(BaseModel):
