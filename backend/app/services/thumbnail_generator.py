@@ -32,37 +32,64 @@ PLATFORM_SPECS = {
 }
 
 
-def build_thumbnail_prompt(spec: ThumbnailSpec, analysis_patterns: dict) -> str:
+STYLE_PROMPTS = {
+    ThumbnailStyle.CLEAN_WHITE: {
+        "base": "professional product photography, pure white seamless background, soft studio diffused lighting, 85mm lens, f/2.8 aperture, slight shadow underneath, centered composition, ultra sharp focus, 8K resolution",
+        "negative": "blurry, low quality, text, watermark, logo, oversaturated, distorted, noisy background, harsh shadows, amateur lighting",
+    },
+    ThumbnailStyle.LIFESTYLE: {
+        "base": "lifestyle product photography, natural ambient lighting, shallow depth of field, bokeh background, warm color temperature, candid in-use scene, editorial magazine quality, 50mm lens",
+        "negative": "blurry, low quality, text, watermark, logo, oversaturated, distorted, studio lighting, white background, artificial",
+    },
+    ThumbnailStyle.GRADIENT: {
+        "base": "product floating on smooth gradient background, minimalist modern design, subtle rim lighting, clean geometric composition, premium feel, 3D rendering quality",
+        "negative": "blurry, low quality, text, watermark, logo, oversaturated, distorted, noisy, busy background",
+    },
+    ThumbnailStyle.COMPARISON: {
+        "base": "split-screen product comparison, left side muted tones, right side vibrant, clean divider line, before and after concept, studio lighting both sides",
+        "negative": "blurry, low quality, text, watermark, logo, oversaturated, distorted, inconsistent lighting",
+    },
+    ThumbnailStyle.INFOGRAPHIC: {
+        "base": "infographic product layout, flat design icons, clean grid composition, data callouts, modern sans-serif typography zones, organized visual hierarchy",
+        "negative": "blurry, low quality, watermark, oversaturated, distorted, cluttered, messy layout, 3D render",
+    },
+}
+
+CATEGORY_PHOTO_HINTS = {
+    "electronics": "close-up product shot, technical precision, metallic reflections, LED indicator glow",
+    "fashion": "fabric texture detail, natural drape, model wearing, fashion editorial",
+    "food": "overhead food photography, fresh ingredients, steam, appetizing presentation, food styling",
+    "beauty": "cosmetics flat lay, soft pink tones, dewy texture, luxury packaging",
+    "home": "interior scene, cozy atmosphere, lifestyle setting, natural wood tones",
+}
+
+
+def build_thumbnail_prompt(spec: ThumbnailSpec, analysis_patterns: dict) -> tuple[str, str]:
     """Build Stable Diffusion prompt from spec + TOP30 analysis patterns."""
-    platform_rule = PLATFORM_SPECS.get(spec.platform, PLATFORM_SPECS["smartstore"])
+    style_config = STYLE_PROMPTS.get(spec.style, STYLE_PROMPTS[ThumbnailStyle.CLEAN_WHITE])
 
-    base_elements = []
-
-    if spec.style == ThumbnailStyle.CLEAN_WHITE:
-        base_elements.append("product photo, clean white background, studio lighting, high resolution")
-    elif spec.style == ThumbnailStyle.LIFESTYLE:
-        base_elements.append("lifestyle product photography, natural setting, warm lighting, editorial style")
-    elif spec.style == ThumbnailStyle.GRADIENT:
-        base_elements.append("product on gradient background, modern, minimalist design")
-    elif spec.style == ThumbnailStyle.COMPARISON:
-        base_elements.append("before and after comparison, split layout, clear difference")
-    elif spec.style == ThumbnailStyle.INFOGRAPHIC:
-        base_elements.append("infographic style, clean layout, data visualization, icons")
-
+    base_elements = [style_config["base"]]
     base_elements.append(spec.product_name)
 
-    if spec.keywords:
-        base_elements.append(", ".join(spec.keywords[:5]))
+    # Category-specific photography direction
+    for cat, hint in CATEGORY_PHOTO_HINTS.items():
+        if cat in spec.product_name.lower() or cat in " ".join(spec.keywords).lower():
+            base_elements.append(hint)
+            break
+    else:
+        base_elements.append(CATEGORY_PHOTO_HINTS.get("electronics", ""))
 
-    # Apply patterns from analysis
+    if spec.keywords:
+        base_elements.append(", ".join(spec.keywords[:3]))
+
     comp = analysis_patterns.get("composition", "center")
     if comp == "flat-lay":
-        base_elements.append("flat lay composition, top-down view")
+        base_elements.append("flat lay composition, top-down view, 90-degree angle")
     elif comp == "lifestyle":
-        base_elements.append("lifestyle composition, in-use scene")
+        base_elements.append("lifestyle composition, in-use scene, human interaction")
 
     prompt = ", ".join(base_elements)
-    negative = "blurry, low quality, text, watermark, logo, oversaturated, distorted"
+    negative = style_config["negative"]
 
     return prompt, negative
 
@@ -120,16 +147,18 @@ def generate_thumbnail_variants(spec: ThumbnailSpec, analysis: dict, count: int 
             if len(styles_to_try) >= count:
                 break
 
+    overlay_variants = _generate_overlay_variants(spec)
+
     for i, style in enumerate(styles_to_try[:count]):
         variant_spec = ThumbnailSpec(
             product_name=spec.product_name,
             keywords=spec.keywords,
             style=style,
             platform=spec.platform,
-            text_overlay=spec.text_overlay,
-            badge_text=spec.badge_text,
+            text_overlay=overlay_variants[i]["text"] if i < len(overlay_variants) else spec.text_overlay,
+            badge_text=overlay_variants[i]["badge"] if i < len(overlay_variants) else spec.badge_text,
             dimensions=spec.dimensions,
-            color_palette=spec.color_palette,
+            color_palette=overlay_variants[i].get("palette", spec.color_palette),
         )
         prompt, negative = build_thumbnail_prompt(variant_spec, analysis)
         overlay = build_text_overlay_config(variant_spec, analysis)
@@ -137,6 +166,7 @@ def generate_thumbnail_variants(spec: ThumbnailSpec, analysis: dict, count: int 
         variants.append({
             "variant": chr(65 + i),  # A, B, C
             "style": style.value,
+            "concept": overlay_variants[i]["concept"] if i < len(overlay_variants) else "",
             "prompt": prompt,
             "negative_prompt": negative,
             "text_overlay": overlay,
@@ -144,3 +174,31 @@ def generate_thumbnail_variants(spec: ThumbnailSpec, analysis: dict, count: int 
         })
 
     return variants
+
+
+def _generate_overlay_variants(spec: ThumbnailSpec) -> list[dict]:
+    """Generate differentiated text overlay concepts for A/B/C testing."""
+    kw = spec.keywords[0] if spec.keywords else spec.product_name
+    kw2 = spec.keywords[1] if len(spec.keywords) > 1 else ""
+    kw3 = spec.keywords[2] if len(spec.keywords) > 2 else ""
+
+    return [
+        {
+            "concept": "혜택 강조형",
+            "text": f"{kw} 지원" if kw else spec.text_overlay,
+            "badge": "BEST",
+            "palette": ["#FFFFFF", "#1A1A1A", "#FF6B35"],
+        },
+        {
+            "concept": "스펙 강조형",
+            "text": f"{kw2 or kw} · {kw3 or '초특가'}" if kw else spec.text_overlay,
+            "badge": "NEW",
+            "palette": ["#FFFFFF", "#333333", "#3B82F6"],
+        },
+        {
+            "concept": "감성 강조형",
+            "text": f"당신을 위한 {spec.product_name.split()[0]}" if spec.product_name else spec.text_overlay,
+            "badge": "HOT",
+            "palette": ["#FFF8F0", "#2D2D2D", "#E94560"],
+        },
+    ]

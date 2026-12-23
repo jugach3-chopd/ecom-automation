@@ -102,14 +102,17 @@ def generate_script(spec: VideoContentSpec, analysis_patterns: dict | None = Non
 
     hook = generate_hook_text(spec)
 
+    scene_overlays = _generate_scene_overlays(spec)
+
     script_scenes = []
     for scene in scenes:
         scaled_dur = max(2, round(scene["duration"] * scale))
+        overlay = hook if scene["type"] == "hook" else scene_overlays.get(scene["type"], "")
         script_scenes.append({
             "type": scene["type"],
             "duration_sec": scaled_dur,
             "description": scene["desc"],
-            "text_overlay": hook if scene["type"] == "hook" else "",
+            "text_overlay": overlay,
             "camera": "close-up" if "detail" in scene["type"] or "feature" in scene["type"] else "medium",
             "transition": "cut" if spec.tone == "energetic" else "fade",
         })
@@ -134,6 +137,35 @@ def generate_script(spec: VideoContentSpec, analysis_patterns: dict | None = Non
         "pacing": pacing,
         "aspect_ratio": platform_spec["aspect"],
         "resolution": platform_spec["resolution"],
+    }
+
+
+def _generate_scene_overlays(spec: VideoContentSpec) -> dict[str, str]:
+    """Generate context-aware text overlays for each scene type."""
+    kw1 = spec.keywords[0] if spec.keywords else spec.product_name
+    kw2 = spec.keywords[1] if len(spec.keywords) > 1 else ""
+    kw3 = spec.keywords[2] if len(spec.keywords) > 2 else ""
+    name = spec.product_name
+
+    return {
+        "unbox": f"📦 {name} 개봉합니다",
+        "feature_1": f"✅ {kw1}" if kw1 else "✅ 핵심 기능",
+        "feature_2": f"✅ {kw2}" if kw2 else f"✅ {kw3}" if kw3 else "✅ 추가 기능",
+        "comparison": "vs 일반 제품 비교",
+        "result": f"결론: {name} 가성비 최고 👍",
+        "cta": "링크는 댓글 / 프로필에! 🔗",
+        "step_1": "STEP 1",
+        "step_2": "STEP 2",
+        "step_3": "STEP 3",
+        "before_after": "비포 → 애프터",
+        "scene_1": f"{name}과 함께하는 일상",
+        "scene_2": "이렇게 활용해보세요",
+        "detail": f"{name} 디테일 👀",
+        "mood": "일상에 특별함을 더하다",
+        "show": f"{name} 보여드릴게요!",
+        "try": "직접 써봅니다",
+        "reaction": "솔직 후기 💬",
+        "recommend": "추천 포인트 정리 📝",
     }
 
 

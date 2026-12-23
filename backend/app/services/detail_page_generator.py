@@ -111,6 +111,67 @@ def build_ai_copy_prompt(req: DetailPageRequest, section: str) -> str:
     return prompts.get(section, "")
 
 
+CATEGORY_FALLBACK_DATA: dict[str, dict] = {
+    "electronics": {
+        "usps": [
+            {"title": "최신 기술", "desc": "업계 최고 수준의 성능을 경험하세요"},
+            {"title": "뛰어난 내구성", "desc": "견고한 설계로 오래도록 사용 가능"},
+            {"title": "간편한 사용", "desc": "직관적 조작으로 누구나 쉽게"},
+        ],
+        "comparison": [
+            {"feature": "핵심 성능", "ours": "★★★★★", "theirs": "★★★☆☆"},
+            {"feature": "내구성", "ours": "프리미엄 소재", "theirs": "일반 플라스틱"},
+            {"feature": "배터리", "ours": "초장시간", "theirs": "보통"},
+            {"feature": "가성비", "ours": "최고", "theirs": "보통"},
+        ],
+        "reviews": [
+            {"stars": 5, "text": "가격 대비 성능이 정말 뛰어납니다. 강력 추천!", "reviewer": "김** (구매자)"},
+            {"stars": 5, "text": "디자인도 예쁘고 기능도 완벽해요", "reviewer": "이** (구매자)"},
+            {"stars": 4, "text": "배송도 빠르고 품질 좋습니다", "reviewer": "박** (구매자)"},
+            {"stars": 5, "text": "주변에 추천하고 다닙니다 ㅎㅎ", "reviewer": "최** (구매자)"},
+        ],
+        "qa": [
+            {"question": "AS는 어떻게 받나요?", "answer": "구매일로부터 1년간 무상 AS가 가능합니다. 고객센터로 연락주시면 빠르게 처리해드립니다."},
+            {"question": "호환 기기는 어떻게 되나요?", "answer": "iOS, Android 등 모든 주요 기기와 호환됩니다."},
+            {"question": "배송은 얼마나 걸리나요?", "answer": "주문 후 1~2일 이내 출발하며, 도서산간 지역은 1~2일 추가 소요됩니다."},
+            {"question": "교환/반품은 가능한가요?", "answer": "수령 후 7일 이내 교환/반품이 가능합니다. 단순 변심도 가능합니다."},
+            {"question": "정품인가요?", "answer": "100% 정품만 취급하며, 정품 인증서가 동봉됩니다."},
+        ],
+        "certifications": ["KC 인증", "FCC 인증", "CE 인증"],
+    },
+    "fashion": {
+        "usps": [
+            {"title": "트렌디 디자인", "desc": "시즌 트렌드를 반영한 세련된 스타일"},
+            {"title": "프리미엄 원단", "desc": "피부에 닿는 부드러운 촉감"},
+            {"title": "편안한 핏", "desc": "체형에 맞는 편안한 착용감"},
+        ],
+        "comparison": [
+            {"feature": "소재", "ours": "프리미엄 원단", "theirs": "일반 혼방"},
+            {"feature": "봉제", "ours": "정밀 마감", "theirs": "기본 마감"},
+            {"feature": "디자인", "ours": "독점 디자인", "theirs": "대량 생산"},
+            {"feature": "내구성", "ours": "세탁 50회+", "theirs": "10회 이내 변형"},
+        ],
+        "reviews": [
+            {"stars": 5, "text": "핏이 정말 예뻐요! 색감도 사진 그대로에요", "reviewer": "김** (구매자)"},
+            {"stars": 5, "text": "소재가 고급스럽고 촉감이 좋아요", "reviewer": "이** (구매자)"},
+            {"stars": 4, "text": "사이즈 딱 맞아요. 재구매 의사 있습니다", "reviewer": "박** (구매자)"},
+            {"stars": 5, "text": "선물했는데 너무 좋아하세요", "reviewer": "최** (구매자)"},
+        ],
+        "qa": [
+            {"question": "사이즈가 정확한가요?", "answer": "상세 사이즈표를 참고해주세요. 일반적으로 정사이즈입니다."},
+            {"question": "세탁 방법은요?", "answer": "찬물 손세탁 또는 세탁망에 넣어 약한 세탁을 권장합니다."},
+            {"question": "교환/반품 절차는요?", "answer": "수령 후 7일 이내, 택 미제거 상태에서 교환/반품 가능합니다."},
+        ],
+        "certifications": ["KC 인증"],
+    },
+}
+
+
+def _get_fallback_data(req: DetailPageRequest, key: str):
+    cat = CATEGORY_FALLBACK_DATA.get(req.category_type, CATEGORY_FALLBACK_DATA.get("electronics", {}))
+    return cat.get(key, [])
+
+
 def generate_detail_page_html(req: DetailPageRequest, sections: list[str], copy_data: dict[str, dict]) -> str:
     """Assemble final detail page HTML from sections + generated copy."""
     css = """
@@ -145,6 +206,9 @@ def generate_detail_page_html(req: DetailPageRequest, sections: list[str], copy_
   .review-card .stars { color: #FFB800; }
   .cert { padding: 40px 20px; text-align: center; }
   .cert-badges { display: flex; gap: 24px; justify-content: center; }
+  .cert-badge { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .cert-badge .badge-icon { width: 48px; height: 48px; background: #f0f0f0; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 20px; }
+  .cert-badge span { font-size: 13px; color: #666; }
   .bundle { padding: 40px 20px; }
   .bundle-items { display: flex; gap: 16px; }
   .qa { padding: 40px 20px; }
@@ -167,45 +231,102 @@ def generate_detail_page_html(req: DetailPageRequest, sections: list[str], copy_
 
         if section == "hero":
             img = req.images[0] if req.images else "/placeholder-hero.jpg"
+            kw_text = " · ".join(req.keywords[:3]) if req.keywords else ""
             html_parts.append(
                 reg["html"].format(
                     hero_img=img,
                     product_name=req.product_name,
                     headline=section_copy.get("headline", req.product_name),
-                    sub_headline=section_copy.get("sub_headline", ""),
+                    sub_headline=section_copy.get("sub_headline", kw_text),
                 )
             )
         elif section == "usp_3":
+            usp_source = section_copy.get("items", req.usps)
+            if not usp_source:
+                usp_source = _get_fallback_data(req, "usps")
             items_html = ""
-            for item in section_copy.get("items", req.usps)[:3]:
-                items_html += reg["item"].format(
-                    icon=item.get("icon", "/icon-check.svg"),
-                    title=item.get("title", ""),
-                    desc=item.get("desc", ""),
-                )
+            icons = ["🚀", "🛡️", "✨", "💎", "⚡"]
+            for i, item in enumerate(usp_source[:3]):
+                if isinstance(item, str):
+                    item = {"title": item, "desc": ""}
+                items_html += f'<div class="usp-item"><div style="font-size:48px">{icons[i % len(icons)]}</div><h3>{item.get("title", "")}</h3><p>{item.get("desc", "")}</p></div>'
             html_parts.append(reg["html"].format(usp_items=items_html))
         elif section == "spec":
+            specs = req.specs
+            if not specs:
+                specs = {"제품명": req.product_name}
+                if req.keywords:
+                    for kw in req.keywords[:3]:
+                        specs[kw] = "지원"
             rows = ""
-            for k, v in req.specs.items():
+            for k, v in specs.items():
                 rows += reg["row"].format(key=k, value=v)
             html_parts.append(reg["html"].format(spec_rows=rows))
+        elif section == "comparison":
+            brand = req.brand or req.product_name.split()[0] if req.product_name else "본 제품"
+            compare_rows = section_copy.get("rows", _get_fallback_data(req, "comparison"))
+            rows_html = ""
+            for row in compare_rows[:5]:
+                rows_html += f'<tr><td>{row["feature"]}</td><td class="ours">{row["ours"]}</td><td class="theirs">{row["theirs"]}</td></tr>'
+            if rows_html:
+                html_parts.append(
+                    f'<section class="comparison"><h2>왜 {brand}인가요?</h2>'
+                    f'<table class="compare-table"><thead><tr><th></th><th>{brand}</th><th>일반 제품</th></tr></thead>'
+                    f'<tbody>{rows_html}</tbody></table></section>'
+                )
+        elif section == "certification":
+            certs = req.certifications if req.certifications else _get_fallback_data(req, "certifications")
+            if certs:
+                cert_icons = {"KC 인증": "🇰🇷", "FCC 인증": "🇺🇸", "CE 인증": "🇪🇺", "ISO 인증": "🌍"}
+                badges_html = ""
+                for c in certs[:5]:
+                    icon = cert_icons.get(c, "✅")
+                    badges_html += f'<div class="cert-badge"><div class="badge-icon">{icon}</div><span>{c}</span></div>'
+                html_parts.append(f'<section class="cert"><h2>인증 현황</h2><div class="cert-badges">{badges_html}</div></section>')
         elif section == "review_highlight":
+            reviews = req.reviews if req.reviews else _get_fallback_data(req, "reviews")
             items_html = ""
-            for r in req.reviews[:4]:
-                items_html += f'<div class="review-card"><div class="stars">{"★" * r.get("stars", 5)}</div><p>"{r.get("text", "")}"</p><span class="reviewer">— {r.get("reviewer", "구매자")}</span></div>'
+            for r in reviews[:4]:
+                stars = r.get("stars", r.get("rating", 5))
+                items_html += f'<div class="review-card"><div class="stars">{"★" * stars}</div><p>"{r.get("text", "")}"</p><span class="reviewer">— {r.get("reviewer", "구매자")}</span></div>'
             html_parts.append(reg["html"].format(review_items=items_html))
+        elif section == "qa":
+            qa_items = section_copy.get("items", _get_fallback_data(req, "qa"))
+            qa_html = ""
+            for item in qa_items[:5]:
+                qa_html += f'<div class="qa-item"><h4>Q. {item["question"]}</h4><p>A. {item["answer"]}</p></div>'
+            html_parts.append(reg["html"].format(qa_items=qa_html))
+        elif section == "scenario":
+            scenarios = req.scenarios if req.scenarios else [
+                {"text": f"{req.product_name}과 함께하는 일상"},
+                {"text": "출퇴근길에서도 편리하게"},
+                {"text": "여행 중에도 걱정 없이"},
+                {"text": "선물로도 최고의 선택"},
+            ]
+            items_html = ""
+            for s in scenarios[:4]:
+                items_html += f'<div class="scenario-item"><div style="background:#f0f0f0;border-radius:12px;padding:40px;text-align:center;font-size:48px">📸</div><p>{s.get("text","")}</p></div>'
+            html_parts.append(reg["html"].format(scenario_items=items_html))
+        elif section == "bundle":
+            items = req.bundle_items if req.bundle_items else [
+                {"name": req.product_name, "qty": "1개"},
+                {"name": "충전 케이블", "qty": "1개"},
+                {"name": "사용 설명서", "qty": "1부"},
+            ]
+            items_html = ""
+            for b in items[:5]:
+                items_html += f'<div class="bundle-item" style="text-align:center"><div style="background:#f0f0f0;border-radius:8px;padding:20px;font-size:32px">📦</div><p>{b.get("name","")}</p><span style="color:#666;font-size:13px">{b.get("qty","")}</span></div>'
+            html_parts.append(reg["html"].format(items=items_html))
         elif section == "cta":
             html_parts.append(
                 reg["html"].format(
                     cta_headline=section_copy.get("headline", "지금 바로 만나보세요"),
-                    cta_sub=section_copy.get("sub", ""),
+                    cta_sub=section_copy.get("sub", "한정 수량 특별 할인 진행 중"),
                     original_price=f"{req.original_price:,}원" if req.original_price else "",
-                    sale_price=f"{req.price:,}원",
-                    urgency_text=section_copy.get("urgency", ""),
+                    sale_price=f"{req.price:,}원" if req.price else "최저가 확인",
+                    urgency_text=section_copy.get("urgency", "🔥 오늘 주문 시 무료배송"),
                 )
             )
-        else:
-            html_parts.append(f'<!-- section: {section} -->')
 
     html_parts.append("</div>")
     return "\n".join(html_parts)

@@ -93,36 +93,42 @@ def generate_slide_prompts(spec: ImageContentSpec) -> list[dict]:
     for i, slide in enumerate(template["slides"]):
         prompt_parts = []
 
+        kw1 = spec.keywords[0] if spec.keywords else ""
+        kw2 = spec.keywords[1] if len(spec.keywords) > 1 else ""
+        usp1_kr = spec.usps[0] if spec.usps else "핵심 기능"
+        usp2_kr = spec.usps[1] if len(spec.usps) > 1 else "추가 기능"
+
         if slide["type"] == "cover":
-            prompt_parts.append(f"modern social media post, {spec.product_name}, clean design, bold typography")
-            text = spec.product_name
+            prompt_parts.append(f"premium social media post design, {spec.product_name}, clean minimalist layout, bold Korean typography, hero product shot, {palette[0]} accent color, professional product photography")
+            text = f"{spec.product_name}\n{usp1_kr}"
         elif slide["type"] == "problem":
-            prompt_parts.append("frustrated person, problem illustration, clean background, modern design")
-            text = "이런 고민 없으셨나요?"
+            prompt_parts.append("empathetic illustration, person thinking with question marks, soft muted tones, clean minimal background, modern flat design style")
+            text = "이런 고민 없으셨나요? 🤔"
         elif slide["type"] == "solution":
-            prompt_parts.append(f"happy person using {spec.product_name}, bright, positive atmosphere")
-            text = "해결책을 찾았습니다"
+            prompt_parts.append(f"happy satisfied person with {spec.product_name}, bright cheerful atmosphere, celebration moment, vibrant colors, positive energy")
+            text = f"{spec.product_name}으로\n해결했습니다! ✅"
         elif "feature" in slide["type"]:
             idx = int(slide["type"].split("_")[1]) - 1
             usp = spec.usps[idx] if idx < len(spec.usps) else "핵심 기능"
-            prompt_parts.append(f"product detail shot, {spec.product_name}, {usp}, clean white background")
-            text = usp
+            kw = spec.keywords[idx] if idx < len(spec.keywords) else usp
+            prompt_parts.append(f"product macro photography, {spec.product_name}, showing {kw}, clean white background, studio lighting, detail focus shot")
+            text = f"✅ {usp}"
         elif slide["type"] == "social_proof":
-            prompt_parts.append("testimonial card, 5 stars, trust badges, modern design")
-            text = "⭐⭐⭐⭐⭐ 고객 만족도 98%"
+            prompt_parts.append("elegant review card design, 5 gold stars in a row, trust badge icons, clean white background, modern card UI, testimonial layout")
+            text = "⭐⭐⭐⭐⭐\n구매자 만족도 98%"
         elif slide["type"] == "cta":
-            prompt_parts.append(f"call to action card, {spec.product_name}, price tag, modern sale design")
-            text = f"지금 바로 → {spec.price:,}원" if spec.price else "지금 바로 확인하기"
+            prompt_parts.append(f"bold call to action design, {spec.product_name}, eye-catching price tag, {palette[0]} gradient background, urgency design elements, modern sale banner")
+            text = f"지금 바로 →\n{spec.price:,}원" if spec.price else "지금 바로 확인하기 →"
         elif "review" in slide["type"]:
             idx = int(slide["type"].split("_")[1]) - 1
             review = spec.reviews[idx] if idx < len(spec.reviews) else {"text": "만족합니다"}
-            prompt_parts.append("customer review card, minimalist design, stars")
-            text = f'"{review.get("text", "")}"'
+            prompt_parts.append("elegant customer review card, minimalist design, gold star rating, quotation marks, clean typography, premium feel")
+            text = f'"{review.get("text", "")}" ⭐⭐⭐⭐⭐'
         elif "tip" in slide["type"]:
-            prompt_parts.append("tip card, icon illustration, clean modern design")
+            prompt_parts.append("informational tip card, lightbulb icon, clean modern design, numbered list visual, educational layout")
             text = slide["desc"]
         else:
-            prompt_parts.append(f"social media slide, {spec.product_name}, modern design")
+            prompt_parts.append(f"professional social media slide, {spec.product_name}, modern clean design, branded color palette")
             text = slide["desc"]
 
         slides.append({

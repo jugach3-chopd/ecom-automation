@@ -5,7 +5,7 @@ from fastapi import APIRouter
 from app.services.content_analysis import run_full_analysis
 from app.services.thumbnail_generator import ThumbnailSpec, ThumbnailStyle, generate_thumbnail_variants
 from app.services.detail_page_generator import DetailPageRequest, get_section_order, generate_detail_page_html
-from app.services.ai_copywriter import CopyRequest, build_copy_prompt, validate_copy, parse_copy_response, GeneratedCopy
+from app.services.ai_copywriter import CopyRequest, build_copy_prompt, validate_copy, parse_copy_response, GeneratedCopy, generate_fallback_copy
 
 router = APIRouter(prefix="/content", tags=["content"])
 
@@ -116,4 +116,5 @@ async def generate_copy(data: dict):
             "issues": issues,
         }
 
-    return {"prompt": prompt, "platform_rules": data.get("platform", "smartstore")}
+    fallback = generate_fallback_copy(req)
+    return {"prompt": prompt, "platform_rules": data.get("platform", "smartstore"), "copy": fallback}
