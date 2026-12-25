@@ -3,7 +3,7 @@ from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
     app_name: str = "EcomAutomation"
-    database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/ecom_auto"
+    database_url: str = "sqlite+aiosqlite:///./ecom_auto.db"
     redis_url: str = "redis://localhost:6379/0"
 
     # Proxy settings

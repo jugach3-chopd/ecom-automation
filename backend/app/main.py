@@ -11,10 +11,12 @@ from app.api.content import router as content_router
 from app.api.promotion import router as promotion_router
 from app.api.marketing import router as marketing_router
 from app.services.scheduler import init_scheduler
+from app.core.database import init_db
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    await init_db()
     init_scheduler()
     yield
 

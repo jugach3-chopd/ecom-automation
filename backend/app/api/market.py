@@ -1,8 +1,15 @@
 """Market analysis API endpoints — advanced version."""
 
+import json
+from datetime import datetime
+
 from fastapi import APIRouter, Query
+from sqlalchemy import select, desc
+
 from pydantic import BaseModel
 
+from app.core.database import async_session
+from app.models.analysis_history import AnalysisHistory
 from app.services.market_analysis import (
     CategoryMetrics,
     score_category,
@@ -114,6 +121,29 @@ async def analyze_keyword(
         rec, rec_detail = "비추천", "경쟁이 과열되었거나 마진이 부족합니다."
 
     margin_pct = (avg_price - est_sourcing - avg_price * fee_rate - 3000) / avg_price * 100 if avg_price > 0 else 0
+
+    # Save to history
+    try:
+        result_data = {
+            "scores": {"demand": scores.demand, "competition": scores.competition, "margin": scores.margin, "trend": scores.trend, "total": scores.total},
+            "recommendation": rec,
+            "market_summary": {"avg_price": int(avg_price), "median_price": int(median_price), "seller_count": seller_count, "avg_review": int(avg_review), "est_margin_pct": round(margin_pct, 1)},
+        }
+        async with async_session() as session:
+            history = AnalysisHistory(
+                keyword=keyword, platform=platform, region=region,
+                total_score=scores.total, demand_score=scores.demand,
+                competition_score=scores.competition, margin_score=scores.margin,
+                trend_score=scores.trend, recommendation=rec,
+                avg_price=int(avg_price), median_price=int(median_price),
+                product_count=len(products), seller_count=seller_count,
+                avg_review=int(avg_review), est_margin_pct=round(margin_pct, 1),
+                result_json=json.dumps(result_data, ensure_ascii=False),
+            )
+            session.add(history)
+            await session.commit()
+    except Exception:
+        pass
 
     return {
         "keyword": keyword,
@@ -245,3 +275,46 @@ async def search_sourcing(
     crawler = cls()
     products = await crawler.crawl(keyword)
     return SearchProductsResponse(products=products, platform=platform, region=crawler.region, count=len(products))
+
+
+@router.get("/history")
+async def get_analysis_history(
+    keyword: str = Query(None, description="키워드 필터"),
+    limit: int = Query(20, ge=1, le=100),
+):
+    """Get past analysis history."""
+    async with async_session() as session:
+        query = select(AnalysisHistory).order_by(desc(AnalysisHistory.created_at)).limit(limit)
+        if keyword:
+            query = select(AnalysisHistory).where(
+                AnalysisHistory.keyword.contains(keyword)
+            ).order_by(desc(AnalysisHistory.created_at)).limit(limit)
+        result = await session.execute(query)
+        rows = result.scalars().all()
+        return [
+            {
+                "id": r.id,
+                "keyword": r.keyword,
+                "platform": r.platform,
+                "total_score": r.total_score,
+                "recommendation": r.recommendation,
+                "avg_price": r.avg_price,
+                "product_count": r.product_count,
+                "seller_count": r.seller_count,
+                "est_margin_pct": r.est_margin_pct,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in rows
+        ]
+
+
+@router.delete("/history/{history_id}")
+async def delete_history(history_id: int):
+    async with async_session() as session:
+        result = await session.execute(select(AnalysisHistory).where(AnalysisHistory.id == history_id))
+        row = result.scalar_one_or_none()
+        if row:
+            await session.delete(row)
+            await session.commit()
+            return {"deleted": True}
+        return {"deleted": False}

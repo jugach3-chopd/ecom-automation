@@ -121,12 +121,25 @@ def _generate_demo(keyword: str, _templates: list[dict] | None, platform: str, r
 
 class SmartStoreCrawler(BaseCrawler):
     BASE_URL = "https://search.shopping.naver.com/search/all"
+    NAVER_API_URL = "https://openapi.naver.com/v1/search/shop.json"
 
     def __init__(self):
         super().__init__(region="kr")
 
     async def crawl(self, target: str, **kwargs) -> list[dict]:
+        from app.core.config import settings
         page = kwargs.get("page", 1)
+
+        # Try Naver Shopping API first (if keys configured)
+        if settings.naver_api_client_id and settings.naver_api_client_secret:
+            try:
+                api_results = await self._crawl_naver_api(target, page, settings)
+                if api_results:
+                    return api_results
+            except Exception:
+                pass
+
+        # Fallback: scrape directly
         sort = kwargs.get("sort", "rel")
         params = {
             "query": target,
@@ -144,6 +157,40 @@ class SmartStoreCrawler(BaseCrawler):
         except Exception:
             pass
         return _generate_demo(target, None, "smartstore", "kr")
+
+    async def _crawl_naver_api(self, keyword: str, page: int, settings) -> list[dict]:
+        import httpx
+        start = (page - 1) * 40 + 1
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.get(
+                self.NAVER_API_URL,
+                params={"query": keyword, "display": 40, "start": start, "sort": "sim"},
+                headers={
+                    "X-Naver-Client-Id": settings.naver_api_client_id,
+                    "X-Naver-Client-Secret": settings.naver_api_client_secret,
+                },
+            )
+            if resp.status_code != 200:
+                return []
+            data = resp.json()
+            items = data.get("items", [])
+            results = []
+            for item in items:
+                name = item.get("title", "").replace("<b>", "").replace("</b>", "")
+                price = int(item.get("lprice", 0))
+                results.append({
+                    "name": name,
+                    "price": price,
+                    "review_count": 0,
+                    "seller_name": item.get("mallName", ""),
+                    "platform": "smartstore",
+                    "region": "kr",
+                    "source": "naver_api",
+                    "link": item.get("link", ""),
+                    "image": item.get("image", ""),
+                    "category": f"{item.get('category1', '')} > {item.get('category2', '')} > {item.get('category3', '')}",
+                })
+            return results
 
     def _parse(self, html: str) -> list[dict]:
         products = []

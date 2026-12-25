@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
 interface MarketSummary {
   avg_price: number;
@@ -89,6 +89,14 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
   const [result, setResult] = useState<AnalyzeResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [activeSection, setActiveSection] = useState("overview");
+  const [history, setHistory] = useState<any[]>([]);
+
+  useEffect(() => {
+    fetch("/api/v1/market/history?limit=10")
+      .then((r) => r.json())
+      .then((data) => { if (Array.isArray(data)) setHistory(data); })
+      .catch(() => {});
+  }, [result]);
 
   const analyze = async () => {
     if (!keyword.trim()) return;
@@ -129,6 +137,7 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
     { key: "competitors", label: "경쟁사 분석" },
     { key: "strategy", label: "진입 전략" },
     { key: "products", label: "상품 목록" },
+    { key: "history", label: "분석 이력" },
   ];
 
   return (
@@ -161,31 +170,35 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
         </button>
       </div>
 
-      {result && (
+      {/* Section navigation — always show when result exists or history tab selected */}
+      {(result || activeSection === "history") && (
         <>
-          {/* Section navigation */}
           <div style={{ display: "flex", gap: 4, marginBottom: 20, borderBottom: "1px solid var(--border)", paddingBottom: 8 }}>
-            {sections.map((s) => (
-              <button
-                key={s.key}
-                onClick={() => setActiveSection(s.key)}
-                style={{
-                  background: activeSection === s.key ? "var(--accent)" : "transparent",
-                  color: activeSection === s.key ? "#fff" : "var(--text-secondary)",
-                  fontSize: 13,
-                  padding: "6px 14px",
-                  border: "none",
-                  borderRadius: 6,
-                  cursor: "pointer",
-                }}
-              >
-                {s.label}
-              </button>
-            ))}
+            {sections.map((s) => {
+              const disabled = !result && s.key !== "history";
+              return (
+                <button
+                  key={s.key}
+                  onClick={() => !disabled && setActiveSection(s.key)}
+                  style={{
+                    background: activeSection === s.key ? "var(--accent)" : "transparent",
+                    color: disabled ? "var(--text-secondary)" : activeSection === s.key ? "#fff" : "var(--text-secondary)",
+                    fontSize: 13,
+                    padding: "6px 14px",
+                    border: "none",
+                    borderRadius: 6,
+                    cursor: disabled ? "not-allowed" : "pointer",
+                    opacity: disabled ? 0.4 : 1,
+                  }}
+                >
+                  {s.label}
+                </button>
+              );
+            })}
           </div>
 
           {/* === OVERVIEW === */}
-          {activeSection === "overview" && (
+          {activeSection === "overview" && result && (
             <>
               {/* 종합 판정 */}
               <div className="card" style={{ marginBottom: 20, display: "flex", justifyContent: "space-between" }}>
@@ -338,7 +351,7 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
           )}
 
           {/* === PRICE DISTRIBUTION === */}
-          {activeSection === "price" && (
+          {activeSection === "price" && result && (
             <>
               <div className="card" style={{ marginBottom: 20 }}>
                 <h2>가격대별 분포</h2>
@@ -444,7 +457,7 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
           )}
 
           {/* === COMPETITORS === */}
-          {activeSection === "competitors" && (
+          {activeSection === "competitors" && result && (
             <>
               <div className="card" style={{ marginBottom: 20 }}>
                 <h2>시장 집중도</h2>
@@ -518,7 +531,7 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
           )}
 
           {/* === ENTRY STRATEGY === */}
-          {activeSection === "strategy" && (
+          {activeSection === "strategy" && result && (
             <>
               {/* Overall */}
               <div className="card" style={{ marginBottom: 20, borderLeft: `3px solid ${scoreColor(result.scores.total)}` }}>
@@ -612,7 +625,7 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
           )}
 
           {/* === PRODUCTS === */}
-          {activeSection === "products" && (
+          {activeSection === "products" && result && (
             <div className="card" style={{ overflow: "auto" }}>
               <h2>검색 상품 ({result.products.length}개)</h2>
               <table>
@@ -645,6 +658,46 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+
+          {activeSection === "history" && (
+            <div className="card" style={{ overflow: "auto" }}>
+              <h2>분석 이력 (최근 10건)</h2>
+              {history.length === 0 ? (
+                <p style={{ color: "var(--text-secondary)", fontSize: 13 }}>아직 분석 이력이 없습니다. 키워드를 검색하면 자동 저장됩니다.</p>
+              ) : (
+                <table>
+                  <thead>
+                    <tr>
+                      <th>키워드</th>
+                      <th>플랫폼</th>
+                      <th style={{ textAlign: "right" }}>점수</th>
+                      <th>판정</th>
+                      <th style={{ textAlign: "right" }}>평균가</th>
+                      <th style={{ textAlign: "right" }}>상품수</th>
+                      <th style={{ textAlign: "right" }}>마진율</th>
+                      <th>분석일시</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {history.map((h: any) => (
+                      <tr key={h.id} style={{ cursor: "pointer" }} onClick={() => { setKeyword(h.keyword); setPlatform(h.platform); }}>
+                        <td style={{ fontWeight: 600 }}>{h.keyword}</td>
+                        <td>{h.platform}</td>
+                        <td style={{ textAlign: "right", color: scoreColor(h.total_score), fontWeight: 600 }}>{h.total_score}</td>
+                        <td><span className={`badge ${badgeClass(h.total_score)}`} style={{ fontSize: 10 }}>{h.recommendation}</span></td>
+                        <td style={{ textAlign: "right" }}>{(h.avg_price || 0).toLocaleString()}원</td>
+                        <td style={{ textAlign: "right" }}>{h.product_count}</td>
+                        <td style={{ textAlign: "right" }}>{h.est_margin_pct}%</td>
+                        <td style={{ color: "var(--text-secondary)", fontSize: 12 }}>
+                          {h.created_at ? new Date(h.created_at).toLocaleString("ko-KR", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "-"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </div>
           )}
         </>

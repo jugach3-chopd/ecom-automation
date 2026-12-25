@@ -1,6 +1,7 @@
 """AI copywriting service using Claude API."""
 
 import json
+import httpx
 from dataclasses import dataclass
 
 
@@ -202,3 +203,55 @@ def validate_copy(copy: GeneratedCopy, platform: str) -> list[str]:
         issues.append("제목이 비어있습니다")
 
     return issues
+
+
+async def generate_copy_with_ai(req: CopyRequest) -> dict | None:
+    """Call Claude API to generate product copy. Returns None if unavailable."""
+    from app.core.config import settings
+    if not settings.anthropic_api_key:
+        return None
+
+    prompt = build_copy_prompt(req)
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(
+                "https://api.anthropic.com/v1/messages",
+                headers={
+                    "x-api-key": settings.anthropic_api_key,
+                    "anthropic-version": "2023-06-01",
+                    "content-type": "application/json",
+                },
+                json={
+                    "model": "claude-sonnet-4-20250514",
+                    "max_tokens": 2000,
+                    "messages": [{"role": "user", "content": prompt}],
+                },
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                text = data["content"][0]["text"]
+                parsed = parse_copy_response(text)
+                return {
+                    "title": parsed.title,
+                    "sub_title": parsed.sub_title,
+                    "description": parsed.description,
+                    "bullet_points": parsed.bullet_points,
+                    "tags": parsed.tags,
+                    "seo_title": parsed.seo_title,
+                    "seo_description": parsed.seo_description,
+                    "cta_text": parsed.cta_text,
+                    "source": "ai",
+                }
+    except Exception:
+        pass
+    return None
+
+
+async def generate_copy(req: CopyRequest) -> dict:
+    """Generate copy: try AI first, fall back to templates."""
+    ai_result = await generate_copy_with_ai(req)
+    if ai_result:
+        return ai_result
+    result = generate_fallback_copy(req)
+    result["source"] = "template"
+    return result
