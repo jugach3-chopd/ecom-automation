@@ -249,6 +249,72 @@ CATEGORY_FALLBACK_DATA: dict[str, dict] = {
 }
 
 
+_CATEGORY_FALLBACK_SPECS: dict[str, dict[str, str]] = {
+    "electronics": {
+        "제품명": "",
+        "연결 방식": "블루투스 5.3 / 유선 겸용",
+        "배터리": "최대 48시간 연속 사용 (충전 케이스 포함)",
+        "방수 등급": "IPX5 (생활방수, 운동 시 땀 OK)",
+        "드라이버": "10mm 커스텀 다이내믹 드라이버",
+        "무게": "초경량 설계 (본체 5g 이하)",
+        "충전": "USB-C 고속충전 (10분 충전 → 2시간 사용)",
+        "호환성": "iOS / Android / Windows / Mac 모든 기기",
+        "보증": "1년 무상 AS + 7일 이내 무조건 교환·반품",
+    },
+    "fashion": {
+        "제품명": "",
+        "소재": "프리미엄 코튼 300수 (촉감이 다른 차이)",
+        "사이즈": "XS ~ 3XL 풀사이즈 (오차 ±1cm)",
+        "세탁": "세탁기 사용 가능 (50회 이상 원형 유지)",
+        "생산": "국내 자체 공장 직생산",
+        "봉제": "이중 정밀 마감 (12 SPI)",
+        "핏": "레귤러핏 (1만 명 착용 데이터 기반 패턴)",
+        "컬러": "5가지 베이직 컬러 라인업",
+        "교환/반품": "7일 이내 무료 교환·반품 (사이즈 교환 무료)",
+    },
+    "food": {
+        "제품명": "",
+        "원재료": "100% 국내산 (산지 직송)",
+        "중량": "1인분 300g+ (든든한 양)",
+        "조리 시간": "전자레인지 3분 / 끓는 물 5분",
+        "유통기한": "급속냉동 제조일로부터 6개월",
+        "첨가물": "무방부제 · 무색소 · 무MSG",
+        "인증": "HACCP + ISO 22000 인증 시설",
+        "보관": "냉동 보관 (-18℃ 이하)",
+        "배송": "아이스박스 + 아이스팩 냉동 배송",
+    },
+    "beauty": {
+        "제품명": "",
+        "주요 성분": "EWG 그린등급 성분 100%",
+        "용량": "100ml (약 3개월 사용분)",
+        "피부 타입": "모든 피부 타입 (민감성 OK)",
+        "텍스처": "가벼운 수분젤 타입 (끈적임 없음)",
+        "보습 지속": "72시간 보습 유지 (임상 테스트 완료)",
+        "유통기한": "제조일로부터 24개월 (개봉 후 12개월)",
+        "인증": "식약처 기능성 화장품 / 비건 프렌들리",
+        "피부 테스트": "피부과 전문의 자극 테스트 통과 (0건)",
+    },
+    "home": {
+        "제품명": "",
+        "소재": "프리미엄 원목 / 스테인리스 스틸",
+        "크기": "상세 이미지 사이즈표 참고",
+        "내구성": "5년 이상 사용 (변색 방지 코팅)",
+        "세척": "분리 세척 가능 / 식세기 OK",
+        "조립": "5분 이내 간편 조립 (도구 불필요)",
+        "안전": "KC 안전인증 + 친환경 도료",
+        "디자인": "자체 디자이너 오리지널 (모던/미니멀)",
+        "보증": "1년 품질 보증 + 부품 교체 서비스",
+    },
+}
+
+
+def _get_fallback_specs(req: DetailPageRequest) -> dict[str, str]:
+    cat = req.category_type if req.category_type in _CATEGORY_FALLBACK_SPECS else "electronics"
+    specs = dict(_CATEGORY_FALLBACK_SPECS[cat])
+    specs["제품명"] = req.product_name
+    return specs
+
+
 def _get_fallback_data(req: DetailPageRequest, key: str):
     cat = CATEGORY_FALLBACK_DATA.get(req.category_type, CATEGORY_FALLBACK_DATA.get("electronics", {}))
     return cat.get(key, [])
@@ -336,10 +402,7 @@ def generate_detail_page_html(req: DetailPageRequest, sections: list[str], copy_
         elif section == "spec":
             specs = req.specs
             if not specs:
-                specs = {"제품명": req.product_name}
-                if req.keywords:
-                    for kw in req.keywords[:3]:
-                        specs[kw] = "지원"
+                specs = _get_fallback_specs(req)
             rows = ""
             for k, v in specs.items():
                 rows += reg["row"].format(key=k, value=v)

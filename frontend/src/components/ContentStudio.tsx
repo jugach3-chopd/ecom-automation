@@ -57,7 +57,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
       fetch("/api/v1/content/copy/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ product_name: product, keywords, platform, tone: "professional" }),
+        body: JSON.stringify({ product_name: product, keywords, platform, tone: "professional", category }),
       }).then((r) => r.json()),
     ]);
 

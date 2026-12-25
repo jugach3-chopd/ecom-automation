@@ -176,28 +176,71 @@ def generate_thumbnail_variants(spec: ThumbnailSpec, analysis: dict, count: int 
     return variants
 
 
+_CATEGORY_THUMBNAIL_COPY = {
+    "electronics": {
+        "benefit": ["역대급 가성비", "충전 한 번에 3일", "소음 차단 99%", "무선의 자유"],
+        "spec": ["48시간 연속사용", "IPX5 방수", "블루투스 5.3", "초경량 설계"],
+        "emotion": ["일상이 달라지는 순간", "귀가 행복해지는 시간", "프로가 선택한 이유"],
+    },
+    "fashion": {
+        "benefit": ["입는 순간 달라지는 핏", "세탁 50회 원형 유지", "프리미엄 300수 코튼"],
+        "spec": ["XS~3XL 풀사이즈", "26SS 신상", "자체 디자인"],
+        "emotion": ["매일 입고 싶은 옷", "센스 있는 선택", "스타일의 완성"],
+    },
+    "food": {
+        "benefit": ["100% 국내산 원재료", "무방부제·무첨가", "3분 간편조리"],
+        "spec": ["HACCP 인증", "1인분 300g+", "급속냉동 신선"],
+        "emotion": ["집밥 그 맛 그대로", "온 가족이 반한 맛", "매주 재주문하는 이유"],
+    },
+    "beauty": {
+        "benefit": ["EWG 그린등급 100%", "72시간 보습 지속", "피부과 테스트 완료"],
+        "spec": ["대용량 100ml", "비건 프렌들리", "민감성 OK"],
+        "emotion": ["피부가 먼저 반응하는", "매일 아침이 기대되는", "자신감을 채우다"],
+    },
+    "home": {
+        "benefit": ["놓는 것만으로 분위기 UP", "5년 이상 변색 없는", "간편 세척 OK"],
+        "spec": ["프리미엄 원목", "KC 안전인증", "5분 간편 조립"],
+        "emotion": ["공간의 격을 올리다", "살림이 편해지는 순간", "센스 있는 집들이 선물"],
+    },
+}
+
+
+def _detect_category(spec: ThumbnailSpec) -> str:
+    text = (spec.product_name + " " + " ".join(spec.keywords)).lower()
+    hints = {
+        "electronics": ["이어폰", "헤드폰", "스피커", "충전", "블루투스", "케이블", "마우스", "키보드", "모니터", "태블릿", "laptop", "폰", "phone", "earphone", "earbuds", "charger", "usb"],
+        "fashion": ["셔츠", "바지", "원피스", "자켓", "코트", "니트", "티셔츠", "청바지", "스커트", "가방", "신발", "모자"],
+        "food": ["음식", "식품", "과자", "라면", "김치", "고기", "반찬", "간식", "차", "커피", "rice", "noodle"],
+        "beauty": ["화장", "스킨", "로션", "크림", "세럼", "마스크", "립", "파운데이션", "선크림", "클렌징"],
+        "home": ["수납", "선반", "조명", "커튼", "쿠션", "매트", "식기", "컵", "인테리어", "가구"],
+    }
+    for cat, keywords in hints.items():
+        if any(k in text for k in keywords):
+            return cat
+    return "electronics"
+
+
 def _generate_overlay_variants(spec: ThumbnailSpec) -> list[dict]:
     """Generate differentiated text overlay concepts for A/B/C testing."""
-    kw = spec.keywords[0] if spec.keywords else spec.product_name
-    kw2 = spec.keywords[1] if len(spec.keywords) > 1 else ""
-    kw3 = spec.keywords[2] if len(spec.keywords) > 2 else ""
+    cat = _detect_category(spec)
+    copies = _CATEGORY_THUMBNAIL_COPY.get(cat, _CATEGORY_THUMBNAIL_COPY["electronics"])
 
     return [
         {
             "concept": "혜택 강조형",
-            "text": f"{kw} 지원" if kw else spec.text_overlay,
+            "text": copies["benefit"][0],
             "badge": "BEST",
             "palette": ["#FFFFFF", "#1A1A1A", "#FF6B35"],
         },
         {
             "concept": "스펙 강조형",
-            "text": f"{kw2 or kw} · {kw3 or '초특가'}" if kw else spec.text_overlay,
+            "text": copies["spec"][0],
             "badge": "NEW",
             "palette": ["#FFFFFF", "#333333", "#3B82F6"],
         },
         {
             "concept": "감성 강조형",
-            "text": f"당신을 위한 {spec.product_name.split()[0]}" if spec.product_name else spec.text_overlay,
+            "text": copies["emotion"][0],
             "badge": "HOT",
             "palette": ["#FFF8F0", "#2D2D2D", "#E94560"],
         },
