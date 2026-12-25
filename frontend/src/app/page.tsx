@@ -189,6 +189,17 @@ export default function Home() {
                   </div>
                 ))}
               </div>
+              <div style={{ display: "flex", gap: 8, marginTop: 16, paddingTop: 16, borderTop: "1px solid var(--border)" }}>
+                <button onClick={() => setTab("content")} style={{ flex: 1, padding: "10px 20px", fontSize: 13, fontWeight: 600 }}>
+                  콘텐츠 생성하기
+                </button>
+                <button onClick={() => setTab("sourcing")} style={{ flex: 1, padding: "10px 20px", fontSize: 13, fontWeight: 600, background: "var(--surface-2)", color: "var(--text)" }}>
+                  소싱/마진 분석
+                </button>
+                <button onClick={() => setTab("promo")} style={{ flex: 1, padding: "10px 20px", fontSize: 13, fontWeight: 600, background: "var(--surface-2)", color: "var(--text)" }}>
+                  홍보 콘텐츠
+                </button>
+              </div>
             </div>
           )}
 

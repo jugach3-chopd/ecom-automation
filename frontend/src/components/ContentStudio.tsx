@@ -24,6 +24,78 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   const [copyResult, setCopyResult] = useState<any>(null);
   const [uploadedImages, setUploadedImages] = useState<{ url: string; filename: string }[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [savedHistory, setSavedHistory] = useState<any[]>([]);
+  const [copiedField, setCopiedField] = useState("");
+
+  const copyToClipboard = async (text: string, field: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    setCopiedField(field);
+    setTimeout(() => setCopiedField(""), 1500);
+  };
+
+  const downloadDetailHtml = () => {
+    if (!detailHtml) return;
+    const fullHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${product} - 상세페이지</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;}</style></head><body>${detailHtml}</body></html>`;
+    const blob = new Blob([fullHtml], { type: "text/html" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${product.replace(/\s+/g, "_")}_상세페이지.html`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const downloadThumbnailPng = async (variantIdx: number) => {
+    const el = document.getElementById(`thumb-${variantIdx}`);
+    if (!el) return;
+    try {
+      const { default: html2canvas } = await import("html2canvas");
+      const canvas = await html2canvas(el, { scale: 2, backgroundColor: null });
+      const url = canvas.toDataURL("image/png");
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${product.replace(/\s+/g, "_")}_썸네일_${String.fromCharCode(65 + variantIdx)}.png`;
+      a.click();
+    } catch {
+      alert("html2canvas 라이브러리가 필요합니다. npm install html2canvas 후 다시 시도하세요.");
+    }
+  };
+
+  const saveToHistory = () => {
+    if (!product.trim() || !hasResult) return;
+    const entry = {
+      id: Date.now(),
+      product,
+      category,
+      platform,
+      createdAt: new Date().toISOString(),
+      thumbnailVariants,
+      detailHtml,
+      detailSections,
+      copyResult,
+    };
+    setSavedHistory((prev) => [entry, ...prev].slice(0, 20));
+  };
+
+  const loadFromHistory = (entry: any) => {
+    setProduct(entry.product);
+    setCategory(entry.category);
+    setPlatform(entry.platform);
+    setThumbnailVariants(entry.thumbnailVariants || []);
+    setDetailHtml(entry.detailHtml || "");
+    setDetailSections(entry.detailSections || []);
+    setCopyResult(entry.copyResult || null);
+    setActiveSection("thumbnail");
+  };
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -99,6 +171,17 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     }
     setActiveSection("thumbnail");
     setLoading(false);
+
+    // Auto-save to history
+    const entry = {
+      id: Date.now(), product: product.trim(), category, platform,
+      createdAt: new Date().toISOString(),
+      thumbnailVariants: thumbRes.status === "fulfilled" ? (thumbRes.value.variants || []) : [],
+      detailHtml: detailRes.status === "fulfilled" ? (detailRes.value.html || "") : "",
+      detailSections: detailRes.status === "fulfilled" ? (detailRes.value.sections || []) : [],
+      copyResult: copyRes.status === "fulfilled" ? copyRes.value : null,
+    };
+    setSavedHistory((prev) => [entry, ...prev].slice(0, 20));
   };
 
   const hasResult = thumbnailVariants.length > 0 || detailHtml || copyResult;
@@ -279,6 +362,12 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                       <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>{v.style?.replace(/_/g, " ")}</span>
                     </div>
                     {/* Professional thumbnail mockup */}
+                    <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
+                      <button onClick={() => downloadThumbnailPng(thumbnailVariants.indexOf(v))} style={{
+                        fontSize: 10, padding: "3px 10px", background: "var(--surface-2)", border: "1px solid var(--border)",
+                        borderRadius: 4, cursor: "pointer", color: "var(--text-secondary)",
+                      }}>PNG 다운로드</button>
+                    </div>
                     {(() => {
                       const palettes: Record<string, { bg: string; accent: string; text: string }> = {
                         clean_white: { bg: "linear-gradient(180deg, #FFFFFF 0%, #F5F5F7 100%)", accent: "#1A1A1A", text: "#333" },
@@ -292,7 +381,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                       const mainText = v.text_overlay?.elements?.[0]?.text || product;
                       const isLight = ["clean_white", "infographic"].includes(v.style);
                       return (
-                        <div style={{
+                        <div id={`thumb-${thumbnailVariants.indexOf(v)}`} style={{
                           background: p.bg, borderRadius: 8, aspectRatio: "1/1", display: "flex", flexDirection: "column",
                           alignItems: "center", justifyContent: "center", marginBottom: 12, position: "relative", overflow: "hidden",
                           border: isLight ? "1px solid #E5E7EB" : "none",
@@ -371,24 +460,45 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
             <div className="grid grid-2">
               {/* Main copy */}
               <div className="card">
-                <h2>판매 제목 & 카피</h2>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <h2>판매 제목 & 카피</h2>
+                  <button onClick={() => copyToClipboard(
+                    `[제목]\n${copyResult.copy.title}\n\n[부제목]\n${copyResult.copy.sub_title}\n\n[상세 설명]\n${copyResult.copy.description}\n\n[태그]\n${(copyResult.copy.tags || []).map((t: string) => `#${t}`).join(" ")}`,
+                    "all"
+                  )} style={{ fontSize: 11, padding: "5px 12px", background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: 6, cursor: "pointer", color: "var(--text-secondary)" }}>
+                    {copiedField === "all" ? "복사됨!" : "전체 복사"}
+                  </button>
+                </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 16, fontSize: 14 }}>
                   <div>
-                    <div style={{ fontSize: 11, color: "var(--text-secondary)", marginBottom: 4 }}>
-                      제목 ({copyResult.copy.title?.length || 0}/{rules.title}자)
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                      <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>제목 ({copyResult.copy.title?.length || 0}/{rules.title}자)</span>
+                      <button onClick={() => copyToClipboard(copyResult.copy.title, "title")} style={{ fontSize: 10, padding: "2px 8px", background: "none", border: "1px solid var(--border)", borderRadius: 4, cursor: "pointer", color: "var(--text-secondary)" }}>
+                        {copiedField === "title" ? "복사됨!" : "복사"}
+                      </button>
                     </div>
                     <div style={{ fontSize: 18, fontWeight: 700, padding: 12, background: "var(--surface-2)", borderRadius: 8 }}>
                       {copyResult.copy.title}
                     </div>
                   </div>
                   <div>
-                    <div style={{ fontSize: 11, color: "var(--text-secondary)", marginBottom: 4 }}>부제목</div>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                      <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>부제목</span>
+                      <button onClick={() => copyToClipboard(copyResult.copy.sub_title, "subtitle")} style={{ fontSize: 10, padding: "2px 8px", background: "none", border: "1px solid var(--border)", borderRadius: 4, cursor: "pointer", color: "var(--text-secondary)" }}>
+                        {copiedField === "subtitle" ? "복사됨!" : "복사"}
+                      </button>
+                    </div>
                     <div style={{ fontSize: 15, padding: 12, background: "var(--surface-2)", borderRadius: 8 }}>
                       {copyResult.copy.sub_title}
                     </div>
                   </div>
                   <div>
-                    <div style={{ fontSize: 11, color: "var(--text-secondary)", marginBottom: 4 }}>상세 설명</div>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                      <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>상세 설명</span>
+                      <button onClick={() => copyToClipboard(copyResult.copy.description, "desc")} style={{ fontSize: 10, padding: "2px 8px", background: "none", border: "1px solid var(--border)", borderRadius: 4, cursor: "pointer", color: "var(--text-secondary)" }}>
+                        {copiedField === "desc" ? "복사됨!" : "복사"}
+                      </button>
+                    </div>
                     <div style={{ fontSize: 13, padding: 12, background: "var(--surface-2)", borderRadius: 8, whiteSpace: "pre-wrap", maxHeight: 400, overflow: "auto", lineHeight: 1.7 }}>
                       {copyResult.copy.description}
                     </div>
@@ -452,7 +562,12 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
             <div className="grid grid-2">
               {/* Section list */}
               <div className="card">
-                <h2>상세페이지 구성 ({detailSections.length}개 섹션)</h2>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <h2>상세페이지 구성 ({detailSections.length}개 섹션)</h2>
+                  <button onClick={downloadDetailHtml} style={{ fontSize: 11, padding: "5px 12px", background: "var(--accent)", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", fontWeight: 600 }}>
+                    HTML 다운로드
+                  </button>
+                </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   {detailSections.map((s, i) => (
                     <div key={s} style={{
@@ -513,14 +628,19 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
               </div>
               {/* Tags */}
               <div className="card">
-                <h2>판매 태그 ({copyResult.copy.tags?.length || 0}개)</h2>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <h2>판매 태그 ({copyResult.copy.tags?.length || 0}개)</h2>
+                  <button onClick={() => copyToClipboard((copyResult.copy.tags || []).map((t: string) => `#${t}`).join(" "), "tags")} style={{ fontSize: 11, padding: "5px 12px", background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: 6, cursor: "pointer", color: "var(--text-secondary)" }}>
+                    {copiedField === "tags" ? "복사됨!" : "태그 복사"}
+                  </button>
+                </div>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
                   {copyResult.copy.tags?.map((t: string, i: number) => (
                     <span key={i} style={{
                       padding: "6px 14px", background: "var(--surface-2)", borderRadius: 20,
                       fontSize: 13, border: "1px solid var(--border)", cursor: "pointer",
-                    }}>
-                      #{t}
+                    }} onClick={() => copyToClipboard(`#${t}`, `tag-${i}`)}>
+                      {copiedField === `tag-${i}` ? "복사됨!" : `#${t}`}
                     </span>
                   ))}
                 </div>
@@ -553,6 +673,38 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
             </>
           )}
         </>
+      )}
+
+      {/* === HISTORY === */}
+      {savedHistory.length > 0 && (
+        <div style={{ marginTop: 32 }}>
+          <h2 style={{ fontSize: 16, marginBottom: 12, fontWeight: 700, letterSpacing: "-0.03em" }}>생성 히스토리</h2>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {savedHistory.map((entry) => (
+              <div key={entry.id} className="card" style={{
+                display: "flex", alignItems: "center", gap: 12, padding: "10px 16px", cursor: "pointer",
+              }} onClick={() => loadFromHistory(entry)}>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontSize: 14, fontWeight: 600 }}>{entry.product}</div>
+                  <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 2 }}>
+                    {({ electronics: "전자제품", fashion: "패션", food: "식품", beauty: "뷰티", home: "홈/리빙" } as Record<string,string>)[entry.category] || entry.category}
+                    {" · "}
+                    {new Date(entry.createdAt).toLocaleString("ko-KR", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: 4 }}>
+                  {entry.thumbnailVariants?.length > 0 && <span className="badge badge-green" style={{ fontSize: 9 }}>썸네일</span>}
+                  {entry.copyResult && <span className="badge badge-green" style={{ fontSize: 9 }}>카피</span>}
+                  {entry.detailHtml && <span className="badge badge-green" style={{ fontSize: 9 }}>상세</span>}
+                </div>
+                <button onClick={(e) => {
+                  e.stopPropagation();
+                  setSavedHistory((prev) => prev.filter((h) => h.id !== entry.id));
+                }} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-tertiary)", fontSize: 14 }}>✕</button>
+              </div>
+            ))}
+          </div>
+        </div>
       )}
     </div>
   );
