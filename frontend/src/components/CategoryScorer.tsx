@@ -78,7 +78,11 @@ interface AnalyzeResult {
   related_keywords: { keyword: string; modifier: string; frequency: number; type: string }[];
 }
 
-export default function CategoryScorer() {
+interface CategoryScorerProps {
+  onAnalyzed?: (data: { keyword: string; platform: string; avgPrice: number; medianPrice: number; minPrice: number; maxPrice: number; avgReview: number; estMarginPct: number; competitionLevel: string; totalScore: number }) => void;
+}
+
+export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
   const [keyword, setKeyword] = useState("");
   const [platform, setPlatform] = useState("smartstore");
   const [region, setRegion] = useState("kr");
@@ -95,7 +99,21 @@ export default function CategoryScorer() {
         `/api/v1/market/analyze?keyword=${encodeURIComponent(keyword)}&platform=${platform}&region=${region}`
       );
       const data = await res.json();
-      if (!data.error) setResult(data);
+      if (!data.error) {
+        setResult(data);
+        onAnalyzed?.({
+          keyword: data.keyword || keyword,
+          platform,
+          avgPrice: data.market_summary?.avg_price || 0,
+          medianPrice: data.market_summary?.median_price || 0,
+          minPrice: data.market_summary?.min_price || 0,
+          maxPrice: data.market_summary?.max_price || 0,
+          avgReview: data.market_summary?.avg_review || 0,
+          estMarginPct: data.market_summary?.est_margin_pct || 0,
+          competitionLevel: data.competitor_analysis?.concentration?.level || "medium",
+          totalScore: data.scores?.total || 0,
+        });
+      }
     } catch {}
     setLoading(false);
   };

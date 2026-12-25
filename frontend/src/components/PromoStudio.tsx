@@ -1,9 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
-export default function PromoStudio() {
+interface PromoStudioProps {
+  sharedKeyword?: string;
+}
+
+export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const [product, setProduct] = useState("");
+
+  useEffect(() => {
+    if (sharedKeyword && !product) setProduct(sharedKeyword);
+  }, [sharedKeyword]);
   const [platform, setPlatform] = useState("instagram_reels");
   const [loading, setLoading] = useState(false);
   const [activeSection, setActiveSection] = useState("video");

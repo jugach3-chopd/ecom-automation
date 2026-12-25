@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
 const DEMO_METRICS = [
   { channel: "instagram_reels", impressions: 85000, clicks: 3400, conversions: 102, revenue_krw: 3060000, cost_krw: 0, engagement: 5100, views: 68000 },
@@ -14,8 +14,16 @@ const channelLabel: Record<string, string> = {
   facebook_ad: "FB 광고", naver_shopping_ad: "네이버 쇼핑광고", google_ads: "구글 광고", kakao_moment: "카카오 모먼트",
 };
 
-export default function MarketingDashboard() {
+interface MarketingDashboardProps {
+  sharedKeyword?: string;
+}
+
+export default function MarketingDashboard({ sharedKeyword }: MarketingDashboardProps) {
   const [product, setProduct] = useState("");
+
+  useEffect(() => {
+    if (sharedKeyword && !product) setProduct(sharedKeyword);
+  }, [sharedKeyword]);
   const [budget, setBudget] = useState(1000000);
   const [loading, setLoading] = useState(false);
   const [activeSection, setActiveSection] = useState("campaign");

@@ -1,9 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
-export default function ContentStudio() {
+interface ContentStudioProps {
+  sharedKeyword?: string;
+}
+
+export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   const [product, setProduct] = useState("");
+
+  useEffect(() => {
+    if (sharedKeyword && !product) setProduct(sharedKeyword);
+  }, [sharedKeyword]);
   const [category, setCategory] = useState("electronics");
   const [platform, setPlatform] = useState("smartstore");
   const [loading, setLoading] = useState(false);

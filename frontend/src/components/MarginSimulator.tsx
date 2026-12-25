@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import type { SharedMarketData } from "@/app/page";
 
 interface CostItem {
   amount: number;
@@ -22,10 +23,23 @@ interface AnalysisResult {
   exchange_rates: Record<string, number>;
 }
 
-export default function MarginSimulator() {
+interface MarginSimulatorProps {
+  sharedData?: SharedMarketData | null;
+}
+
+export default function MarginSimulator({ sharedData }: MarginSimulatorProps) {
   const [price, setPrice] = useState(29900);
   const [cost, setCost] = useState(8000);
   const [platform, setPlatform] = useState("smartstore");
+  const [appliedKeyword, setAppliedKeyword] = useState("");
+
+  useEffect(() => {
+    if (sharedData && sharedData.keyword !== appliedKeyword) {
+      setPrice(Math.round(sharedData.avgPrice));
+      setPlatform(sharedData.platform === "coupang" ? "coupang" : "smartstore");
+      setAppliedKeyword(sharedData.keyword);
+    }
+  }, [sharedData, appliedKeyword]);
   const [logistics, setLogistics] = useState(3000);
   const [adRatio, setAdRatio] = useState(10);
   const [monthlySales, setMonthlySales] = useState(100);
@@ -106,6 +120,13 @@ export default function MarginSimulator() {
       <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 16 }}>
         판매 조건을 입력하면 마진 시뮬레이션, 원가 구조, 손익분기, 물량별 수익, 가격 전략을 종합 분석합니다.
       </p>
+
+      {sharedData && (
+        <div style={{ display: "flex", gap: 8, marginBottom: 12, padding: "8px 12px", background: "rgba(59,130,246,0.1)", border: "1px solid rgba(59,130,246,0.3)", borderRadius: 6, alignItems: "center", fontSize: 13 }}>
+          <span style={{ color: "var(--accent)" }}>📊</span>
+          <span>시장분석 &ldquo;<strong>{sharedData.keyword}</strong>&rdquo; 평균가 {sharedData.avgPrice.toLocaleString()}원이 판매가에 반영됨</span>
+        </div>
+      )}
 
       {/* Input area */}
       <div className="card" style={{ marginBottom: 20 }}>
