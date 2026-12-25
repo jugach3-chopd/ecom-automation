@@ -60,7 +60,9 @@ export default function Home() {
     params.set("tab", tab);
     if (shared?.keyword) params.set("keyword", shared.keyword);
     const url = `${window.location.origin}${window.location.pathname}?${params.toString()}`;
-    navigator.clipboard.writeText(url);
+    navigator.clipboard.writeText(url).catch(() => {
+      window.prompt("공유 링크를 복사하세요:", url);
+    });
     setShareToast(true);
     setTimeout(() => setShareToast(false), 2000);
   };
