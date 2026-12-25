@@ -4,6 +4,7 @@ venv/
 .next/
 *.pyc
 .env
+backend/uploads/
 
 # Non-project directories
 ComfyUI/

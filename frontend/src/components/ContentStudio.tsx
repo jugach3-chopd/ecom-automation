@@ -22,6 +22,28 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   const [detailHtml, setDetailHtml] = useState("");
   const [detailSections, setDetailSections] = useState<string[]>([]);
   const [copyResult, setCopyResult] = useState<any>(null);
+  const [uploadedImages, setUploadedImages] = useState<{ url: string; filename: string }[]>([]);
+  const [uploading, setUploading] = useState(false);
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setUploading(true);
+    const formData = new FormData();
+    Array.from(files).slice(0, 5).forEach((f) => formData.append("files", f));
+    try {
+      const res = await fetch("/api/v1/uploads/product-images", { method: "POST", body: formData });
+      const data = await res.json();
+      if (data.images) setUploadedImages((prev) => [...prev, ...data.images].slice(0, 5));
+    } catch (err) { console.error("Upload failed:", err); }
+    setUploading(false);
+    e.target.value = "";
+  };
+
+  const removeImage = (filename: string) => {
+    setUploadedImages((prev) => prev.filter((img) => img.filename !== filename));
+    fetch(`/api/v1/uploads/product-image/${filename}`, { method: "DELETE" }).catch(() => {});
+  };
 
   const generateAll = async () => {
     if (!product.trim()) return;
@@ -52,6 +74,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
           specs: {},
           usps: [],
           reviews: [],
+          images: uploadedImages.map((img) => img.url),
         }),
       }).then((r) => r.json()),
       fetch("/api/v1/content/copy/generate", {
@@ -145,6 +168,44 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
           <button onClick={generateAll} disabled={loading} style={{ padding: "10px 24px", fontSize: 15 }}>
             {loading ? "생성 중..." : "콘텐츠 생성"}
           </button>
+        </div>
+        {/* Image upload area */}
+        <div style={{ marginTop: 12, padding: "12px 0", borderTop: "1px solid var(--border)" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 8 }}>
+            <span style={{ fontSize: 13, color: "var(--text-secondary)", fontWeight: 500 }}>제품 이미지</span>
+            <label style={{
+              fontSize: 12, padding: "5px 14px", borderRadius: 6, cursor: "pointer",
+              background: "var(--surface-2)", border: "1px solid var(--border)", color: "var(--text-secondary)",
+              transition: "all 0.2s",
+            }}>
+              {uploading ? "업로드 중..." : "+ 이미지 추가"}
+              <input type="file" accept="image/*" multiple onChange={handleImageUpload} style={{ display: "none" }} disabled={uploading} />
+            </label>
+            <span style={{ fontSize: 11, color: "var(--text-tertiary)" }}>최대 5장 · JPG, PNG, WebP (10MB 이하)</span>
+          </div>
+          {uploadedImages.length > 0 && (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {uploadedImages.map((img, i) => (
+                <div key={img.filename} style={{
+                  position: "relative", width: 80, height: 80, borderRadius: 8, overflow: "hidden",
+                  border: i === 0 ? "2px solid var(--accent)" : "1px solid var(--border)",
+                }}>
+                  <img src={img.url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                  {i === 0 && (
+                    <div style={{
+                      position: "absolute", bottom: 0, left: 0, right: 0, background: "var(--accent)",
+                      color: "#fff", fontSize: 9, textAlign: "center", padding: "1px 0", fontWeight: 600,
+                    }}>대표</div>
+                  )}
+                  <button onClick={() => removeImage(img.filename)} style={{
+                    position: "absolute", top: 2, right: 2, width: 18, height: 18, borderRadius: "50%",
+                    background: "rgba(0,0,0,0.6)", color: "#fff", border: "none", cursor: "pointer",
+                    fontSize: 10, display: "flex", alignItems: "center", justifyContent: "center", lineHeight: 1,
+                  }}>✕</button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -247,16 +308,23 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                             </div>
                           )}
                           {/* Product visual area */}
-                          <div style={{
-                            width: 120, height: 120, borderRadius: "50%",
-                            background: isLight ? "rgba(0,0,0,0.04)" : "rgba(255,255,255,0.1)",
-                            display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 20,
-                            border: `2px solid ${isLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.15)"}`,
-                          }}>
-                            <div style={{ fontSize: 11, color: isLight ? "#999" : "rgba(255,255,255,0.5)", textAlign: "center", lineHeight: 1.3 }}>
-                              제품 이미지<br/>영역
+                          {uploadedImages.length > 0 ? (
+                            <img src={uploadedImages[0].url} alt={product} style={{
+                              width: 140, height: 140, objectFit: "contain", marginBottom: 16,
+                              filter: "drop-shadow(0 4px 12px rgba(0,0,0,0.15))",
+                            }} />
+                          ) : (
+                            <div style={{
+                              width: 120, height: 120, borderRadius: "50%",
+                              background: isLight ? "rgba(0,0,0,0.04)" : "rgba(255,255,255,0.1)",
+                              display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 20,
+                              border: `2px solid ${isLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.15)"}`,
+                            }}>
+                              <div style={{ fontSize: 11, color: isLight ? "#999" : "rgba(255,255,255,0.5)", textAlign: "center", lineHeight: 1.3 }}>
+                                제품 이미지<br/>업로드
+                              </div>
                             </div>
-                          </div>
+                          )}
                           {/* Main copy text */}
                           <div style={{
                             fontSize: 22, fontWeight: 800, color: p.text, textAlign: "center",

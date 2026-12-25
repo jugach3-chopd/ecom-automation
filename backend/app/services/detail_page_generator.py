@@ -389,10 +389,14 @@ def generate_detail_page_html(req: DetailPageRequest, sections: list[str], copy_
                 "home": "linear-gradient(135deg, #667eea, #764ba2)",
             }
             grad = cat_gradients.get(req.category_type, cat_gradients["electronics"])
+            img_html = ""
+            if req.images:
+                img_html = f'<img src="{req.images[0]}" alt="{req.product_name}" style="max-width:200px;max-height:200px;object-fit:contain;margin:0 auto 24px;display:block;filter:drop-shadow(0 8px 24px rgba(0,0,0,0.3));"/>'
+            else:
+                img_html = '''<div style="width:100px;height:100px;border-radius:50%;background:rgba(255,255,255,0.15);margin:0 auto 24px;display:flex;align-items:center;justify-content:center;border:2px solid rgba(255,255,255,0.2);">
+                <span style="font-size:12px;color:rgba(255,255,255,0.5);">제품 이미지</span></div>'''
             hero_html = f'''<section class="hero" style="background:{grad};padding:80px 40px;text-align:center;border-radius:12px;">
-              <div style="width:100px;height:100px;border-radius:50%;background:rgba(255,255,255,0.15);margin:0 auto 24px;display:flex;align-items:center;justify-content:center;border:2px solid rgba(255,255,255,0.2);">
-                <span style="font-size:12px;color:rgba(255,255,255,0.5);">제품 이미지</span>
-              </div>
+              {img_html}
               <h1 style="font-size:28px;font-weight:800;color:#fff;margin:0 0 8px;text-shadow:0 2px 8px rgba(0,0,0,0.3);">{headline}</h1>
               <p style="font-size:16px;color:rgba(255,255,255,0.85);margin:0;">{sub_hl}</p>
             </section>'''
