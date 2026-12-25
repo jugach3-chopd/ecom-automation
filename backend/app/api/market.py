@@ -1,9 +1,12 @@
 """Market analysis API endpoints — advanced version."""
 
+import csv
+import io
 import json
 from datetime import datetime
 
 from fastapi import APIRouter, Query
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select, desc
 
 from pydantic import BaseModel
@@ -318,3 +321,188 @@ async def delete_history(history_id: int):
             await session.commit()
             return {"deleted": True}
         return {"deleted": False}
+
+
+@router.get("/export")
+async def export_analysis(
+    keyword: str = Query(...),
+    platform: str = Query("smartstore"),
+    region: str = Query("kr"),
+    format: str = Query("csv", description="csv or json"),
+):
+    """Export a full analysis result as CSV or JSON."""
+    crawlers = {
+        "smartstore": lambda: SmartStoreCrawler(),
+        "coupang": lambda: CoupangCrawler(),
+        "amazon": lambda: AmazonCrawler(region=region),
+    }
+    factory = crawlers.get(platform)
+    if not factory:
+        return {"error": "지원하지 않는 플랫폼"}
+    crawler = factory()
+    products = await crawler.crawl(keyword, page=1)
+    if not products:
+        return {"error": "검색 결과 없음"}
+
+    prices = [p.get("price", 0) for p in products if p.get("price", 0) > 0]
+    reviews = [p.get("review_count", 0) for p in products]
+    avg_price = sum(prices) / len(prices) if prices else 0
+    median_price = sorted(prices)[len(prices) // 2] if prices else 0
+    seller_names = set(p.get("seller_name", "") for p in products)
+    seller_count = len([s for s in seller_names if s])
+    fee_rate = PLATFORM_FEES.get(platform, 0.1)
+    est_sourcing = median_price * 0.35
+    margin_pct = (avg_price - est_sourcing - avg_price * fee_rate - 3000) / avg_price * 100 if avg_price > 0 else 0
+
+    if format == "json":
+        export_data = {
+            "keyword": keyword,
+            "platform": platform,
+            "exported_at": datetime.utcnow().isoformat(),
+            "summary": {
+                "avg_price": int(avg_price),
+                "median_price": int(median_price),
+                "seller_count": seller_count,
+                "product_count": len(products),
+                "est_margin_pct": round(margin_pct, 1),
+            },
+            "products": [
+                {
+                    "rank": i + 1,
+                    "name": p.get("name", ""),
+                    "price": p.get("price", 0),
+                    "review_count": p.get("review_count", 0),
+                    "seller_name": p.get("seller_name", ""),
+                    "link": p.get("link", ""),
+                }
+                for i, p in enumerate(products)
+            ],
+        }
+        json_bytes = json.dumps(export_data, ensure_ascii=False, indent=2).encode("utf-8")
+        return StreamingResponse(
+            io.BytesIO(json_bytes),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{keyword}_{platform}_analysis.json"'},
+        )
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["순위", "상품명", "가격", "리뷰수", "셀러", "링크"])
+    for i, p in enumerate(products):
+        writer.writerow([
+            i + 1,
+            p.get("name", ""),
+            p.get("price", 0),
+            p.get("review_count", 0),
+            p.get("seller_name", ""),
+            p.get("link", ""),
+        ])
+    writer.writerow([])
+    writer.writerow(["요약"])
+    writer.writerow(["키워드", keyword])
+    writer.writerow(["플랫폼", platform])
+    writer.writerow(["평균가", int(avg_price)])
+    writer.writerow(["중간가", int(median_price)])
+    writer.writerow(["셀러수", seller_count])
+    writer.writerow(["추정마진율", f"{round(margin_pct, 1)}%"])
+
+    csv_bytes = buf.getvalue().encode("utf-8-sig")
+    return StreamingResponse(
+        io.BytesIO(csv_bytes),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{keyword}_{platform}_analysis.csv"'},
+    )
+
+
+@router.get("/compare")
+async def compare_keywords(
+    keywords: str = Query(..., description="쉼표로 구분된 키워드 목록"),
+    platform: str = Query("smartstore"),
+    region: str = Query("kr"),
+):
+    """Compare multiple keywords side by side."""
+    keyword_list = [k.strip() for k in keywords.split(",") if k.strip()][:5]
+    if len(keyword_list) < 2:
+        return {"error": "2개 이상의 키워드를 입력해주세요"}
+
+    crawlers = {
+        "smartstore": lambda: SmartStoreCrawler(),
+        "coupang": lambda: CoupangCrawler(),
+        "amazon": lambda: AmazonCrawler(region=region),
+    }
+    factory = crawlers.get(platform)
+    if not factory:
+        return {"error": "지원하지 않는 플랫폼"}
+
+    results = []
+    for kw in keyword_list:
+        crawler = factory()
+        products = await crawler.crawl(kw, page=1)
+        if not products:
+            results.append({"keyword": kw, "error": "검색 결과 없음"})
+            continue
+
+        prices = [p.get("price", 0) for p in products if p.get("price", 0) > 0]
+        reviews = [p.get("review_count", 0) for p in products]
+        avg_price = sum(prices) / len(prices) if prices else 0
+        avg_review = sum(reviews) / len(reviews) if reviews else 0
+        median_price = sorted(prices)[len(prices) // 2] if prices else 0
+        seller_names = set(p.get("seller_name", "") for p in products)
+        seller_count = len([s for s in seller_names if s])
+        fee_rate = PLATFORM_FEES.get(platform, 0.1)
+        est_sourcing = median_price * 0.35
+        low_review_top10 = sum(1 for p in products[:10] if p.get("review_count", 0) < 300)
+        total_reviews = sum(reviews)
+        est_search_vol = int(total_reviews * 15)
+        est_search_growth = _estimate_growth_from_reviews(products)
+        ad_ratio = sum(1 for p in prices if p > avg_price * 1.3) / len(products) if products else 0
+        low_review_pct = sum(1 for r in reviews if r < 100) / len(reviews) if reviews else 0
+        trend_slope = low_review_pct * 0.5 - 0.1
+
+        metrics = CategoryMetrics(
+            monthly_search_volume=est_search_vol,
+            search_volume_growth_pct=est_search_growth,
+            avg_review_count=int(avg_review),
+            seller_count=seller_count,
+            ad_ratio=ad_ratio,
+            low_review_in_top10=low_review_top10,
+            avg_price=avg_price,
+            sourcing_cost=est_sourcing,
+            platform_fee_pct=fee_rate,
+            logistics_cost=3000,
+            trend_slope_6m=trend_slope,
+            sns_mention_growth_pct=min(est_search_growth * 2, 50),
+        )
+        scores = score_category(metrics)
+        margin_pct = (avg_price - est_sourcing - avg_price * fee_rate - 3000) / avg_price * 100 if avg_price > 0 else 0
+
+        if scores.total >= 70:
+            rec = "강력 추천"
+        elif scores.total >= 50:
+            rec = "추천"
+        elif scores.total >= 30:
+            rec = "조건부 추천"
+        else:
+            rec = "비추천"
+
+        results.append({
+            "keyword": kw,
+            "scores": {"demand": scores.demand, "competition": scores.competition, "margin": scores.margin, "trend": scores.trend, "total": scores.total},
+            "recommendation": rec,
+            "avg_price": int(avg_price),
+            "median_price": int(median_price),
+            "product_count": len(products),
+            "seller_count": seller_count,
+            "avg_review": int(avg_review),
+            "est_margin_pct": round(margin_pct, 1),
+            "est_monthly_search": est_search_vol,
+        })
+
+    best = max((r for r in results if "error" not in r), key=lambda r: r["scores"]["total"], default=None)
+    return {
+        "keywords": keyword_list,
+        "platform": platform,
+        "results": results,
+        "best_keyword": best["keyword"] if best else None,
+        "best_score": best["scores"]["total"] if best else 0,
+    }

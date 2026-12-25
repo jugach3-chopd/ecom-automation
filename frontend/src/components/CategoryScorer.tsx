@@ -90,6 +90,9 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
   const [loading, setLoading] = useState(false);
   const [activeSection, setActiveSection] = useState("overview");
   const [history, setHistory] = useState<any[]>([]);
+  const [compareKeywords, setCompareKeywords] = useState("");
+  const [compareResults, setCompareResults] = useState<any>(null);
+  const [compareLoading, setCompareLoading] = useState(false);
 
   useEffect(() => {
     fetch("/api/v1/market/history?limit=10")
@@ -138,7 +141,24 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
     { key: "strategy", label: "진입 전략" },
     { key: "products", label: "상품 목록" },
     { key: "history", label: "분석 이력" },
+    { key: "compare", label: "키워드 비교" },
   ];
+
+  const exportResult = (format: "csv" | "json") => {
+    if (!result) return;
+    window.open(`/api/v1/market/export?keyword=${encodeURIComponent(result.keyword)}&platform=${result.platform}&format=${format}`, "_blank");
+  };
+
+  const runCompare = async () => {
+    if (!compareKeywords.trim()) return;
+    setCompareLoading(true);
+    try {
+      const res = await fetch(`/api/v1/market/compare?keywords=${encodeURIComponent(compareKeywords)}&platform=${platform}&region=${region}`);
+      const data = await res.json();
+      if (!data.error) setCompareResults(data);
+    } catch {}
+    setCompareLoading(false);
+  };
 
   return (
     <div>
@@ -171,11 +191,11 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
       </div>
 
       {/* Section navigation — always show when result exists or history tab selected */}
-      {(result || activeSection === "history") && (
+      {(result || activeSection === "history" || activeSection === "compare") && (
         <>
           <div style={{ display: "flex", gap: 4, marginBottom: 20, borderBottom: "1px solid var(--border)", paddingBottom: 8 }}>
             {sections.map((s) => {
-              const disabled = !result && s.key !== "history";
+              const disabled = !result && s.key !== "history" && s.key !== "compare";
               return (
                 <button
                   key={s.key}
@@ -229,6 +249,16 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
                     </span>
                   </div>
                 </div>
+              </div>
+
+              {/* 내보내기 */}
+              <div style={{ display: "flex", gap: 8, marginBottom: 20 }}>
+                <button onClick={() => exportResult("csv")} style={{ padding: "6px 16px", fontSize: 13, background: "var(--surface)", border: "1px solid var(--border)" }}>
+                  📊 CSV 다운로드
+                </button>
+                <button onClick={() => exportResult("json")} style={{ padding: "6px 16px", fontSize: 13, background: "var(--surface)", border: "1px solid var(--border)" }}>
+                  📋 JSON 다운로드
+                </button>
               </div>
 
               {/* 4 score cards */}
@@ -697,6 +727,113 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
                     ))}
                   </tbody>
                 </table>
+              )}
+            </div>
+          )}
+
+          {/* === COMPARE === */}
+          {activeSection === "compare" && (
+            <div>
+              <div className="card" style={{ marginBottom: 20 }}>
+                <h2>키워드 비교 분석</h2>
+                <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 12 }}>
+                  쉼표(,)로 구분하여 2~5개 키워드를 입력하면 한눈에 비교합니다.
+                </p>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input
+                    placeholder="예: 무선이어폰, 블루투스스피커, 마우스패드"
+                    value={compareKeywords}
+                    onChange={(e) => setCompareKeywords(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && runCompare()}
+                    style={{ flex: 1, fontSize: 14, padding: "10px 14px" }}
+                  />
+                  <button onClick={runCompare} disabled={compareLoading} style={{ padding: "10px 20px", fontSize: 14 }}>
+                    {compareLoading ? "비교 중..." : "비교 분석"}
+                  </button>
+                </div>
+              </div>
+
+              {compareResults && (
+                <>
+                  {compareResults.best_keyword && (
+                    <div className="card" style={{ marginBottom: 20, borderLeft: "3px solid var(--green)" }}>
+                      <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>
+                        🏆 추천 키워드: <span style={{ color: "var(--green)" }}>{compareResults.best_keyword}</span>
+                      </div>
+                      <div style={{ fontSize: 13, color: "var(--text-secondary)" }}>
+                        종합 점수 {compareResults.best_score}점으로 비교 키워드 중 가장 유리한 시장입니다.
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="card" style={{ overflow: "auto" }}>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>키워드</th>
+                          <th style={{ textAlign: "right" }}>종합</th>
+                          <th style={{ textAlign: "right" }}>수요</th>
+                          <th style={{ textAlign: "right" }}>경쟁</th>
+                          <th style={{ textAlign: "right" }}>마진</th>
+                          <th style={{ textAlign: "right" }}>트렌드</th>
+                          <th>판정</th>
+                          <th style={{ textAlign: "right" }}>평균가</th>
+                          <th style={{ textAlign: "right" }}>상품수</th>
+                          <th style={{ textAlign: "right" }}>셀러수</th>
+                          <th style={{ textAlign: "right" }}>마진율</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {compareResults.results.map((r: any) => (
+                          <tr key={r.keyword} style={{ background: r.keyword === compareResults.best_keyword ? "rgba(34,197,94,0.08)" : undefined }}>
+                            <td style={{ fontWeight: 600 }}>{r.keyword}</td>
+                            {r.error ? (
+                              <td colSpan={10} style={{ color: "var(--red)" }}>{r.error}</td>
+                            ) : (
+                              <>
+                                <td style={{ textAlign: "right", fontWeight: 700, color: scoreColor(r.scores.total) }}>{r.scores.total}</td>
+                                <td style={{ textAlign: "right", color: scoreColor(r.scores.demand) }}>{r.scores.demand}</td>
+                                <td style={{ textAlign: "right", color: scoreColor(r.scores.competition) }}>{r.scores.competition}</td>
+                                <td style={{ textAlign: "right", color: scoreColor(r.scores.margin) }}>{r.scores.margin}</td>
+                                <td style={{ textAlign: "right", color: scoreColor(r.scores.trend) }}>{r.scores.trend}</td>
+                                <td><span className={`badge ${badgeClass(r.scores.total)}`} style={{ fontSize: 10 }}>{r.recommendation}</span></td>
+                                <td style={{ textAlign: "right" }}>{(r.avg_price || 0).toLocaleString()}원</td>
+                                <td style={{ textAlign: "right" }}>{r.product_count}</td>
+                                <td style={{ textAlign: "right" }}>{r.seller_count}</td>
+                                <td style={{ textAlign: "right" }}>{r.est_margin_pct}%</td>
+                              </>
+                            )}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Score bar chart */}
+                  <div className="card" style={{ marginTop: 20 }}>
+                    <h3 style={{ fontSize: 15, marginBottom: 12 }}>점수 비교 차트</h3>
+                    {compareResults.results.filter((r: any) => !r.error).map((r: any) => (
+                      <div key={r.keyword} style={{ marginBottom: 12 }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 4 }}>
+                          <span style={{ fontWeight: 600 }}>{r.keyword}</span>
+                          <span style={{ color: scoreColor(r.scores.total) }}>{r.scores.total}점</span>
+                        </div>
+                        <div style={{ background: "var(--surface)", borderRadius: 4, height: 24, overflow: "hidden", display: "flex" }}>
+                          <div style={{ width: `${r.scores.demand}%`, background: "#3b82f6", height: "100%" }} title={`수요 ${r.scores.demand}`} />
+                          <div style={{ width: `${r.scores.competition * 0.3}%`, background: "#f59e0b", height: "100%" }} title={`경쟁 ${r.scores.competition}`} />
+                          <div style={{ width: `${r.scores.margin * 0.3}%`, background: "#22c55e", height: "100%" }} title={`마진 ${r.scores.margin}`} />
+                          <div style={{ width: `${r.scores.trend * 0.1}%`, background: "#a855f7", height: "100%" }} title={`트렌드 ${r.scores.trend}`} />
+                        </div>
+                        <div style={{ display: "flex", gap: 12, fontSize: 11, color: "var(--text-secondary)", marginTop: 2 }}>
+                          <span>🔵 수요 {r.scores.demand}</span>
+                          <span>🟡 경쟁 {r.scores.competition}</span>
+                          <span>🟢 마진 {r.scores.margin}</span>
+                          <span>🟣 트렌드 {r.scores.trend}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
               )}
             </div>
           )}
