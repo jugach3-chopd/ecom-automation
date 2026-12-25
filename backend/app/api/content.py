@@ -56,6 +56,7 @@ async def generate_thumbnails(data: dict):
         platform=data.get("platform", "smartstore"),
         text_overlay=data.get("text_overlay", ""),
         badge_text=data.get("badge_text", ""),
+        category_type=data.get("category_type", ""),
     )
     analysis = data.get("analysis_patterns", {})
     variants = generate_thumbnail_variants(spec, analysis, count=data.get("count", 3))

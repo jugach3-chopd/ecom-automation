@@ -22,6 +22,7 @@ class ThumbnailSpec:
     badge_text: str = ""
     dimensions: tuple[int, int] = (800, 800)
     color_palette: list[str] = field(default_factory=lambda: ["#FFFFFF", "#333333", "#FF6B35"])
+    category_type: str = ""
 
 
 PLATFORM_SPECS = {
@@ -206,13 +207,15 @@ _CATEGORY_THUMBNAIL_COPY = {
 
 
 def _detect_category(spec: ThumbnailSpec) -> str:
+    if spec.category_type and spec.category_type in _CATEGORY_THUMBNAIL_COPY:
+        return spec.category_type
     text = (spec.product_name + " " + " ".join(spec.keywords)).lower()
     hints = {
-        "electronics": ["이어폰", "헤드폰", "스피커", "충전", "블루투스", "케이블", "마우스", "키보드", "모니터", "태블릿", "laptop", "폰", "phone", "earphone", "earbuds", "charger", "usb"],
-        "fashion": ["셔츠", "바지", "원피스", "자켓", "코트", "니트", "티셔츠", "청바지", "스커트", "가방", "신발", "모자"],
-        "food": ["음식", "식품", "과자", "라면", "김치", "고기", "반찬", "간식", "차", "커피", "rice", "noodle"],
-        "beauty": ["화장", "스킨", "로션", "크림", "세럼", "마스크", "립", "파운데이션", "선크림", "클렌징"],
-        "home": ["수납", "선반", "조명", "커튼", "쿠션", "매트", "식기", "컵", "인테리어", "가구"],
+        "electronics": ["이어폰", "헤드폰", "스피커", "충전", "블루투스", "케이블", "마우스", "키보드", "모니터", "태블릿", "laptop", "폰", "phone", "earphone", "earbuds", "charger", "usb", "배터리", "워치", "카메라"],
+        "fashion": ["셔츠", "바지", "원피스", "자켓", "코트", "니트", "티셔츠", "청바지", "스커트", "가방", "신발", "모자", "가디건", "블라우스", "후드", "맨투맨", "양말"],
+        "food": ["음식", "식품", "과자", "라면", "김치", "고기", "반찬", "간식", "차", "커피", "rice", "noodle", "유기농", "토마토", "주스", "과일", "채소", "견과", "꿀", "잼", "소스", "오일", "건강", "비타민", "프로틴", "쌀", "빵", "우유", "요거트", "치즈"],
+        "beauty": ["화장", "스킨", "로션", "크림", "세럼", "마스크", "립", "파운데이션", "선크림", "클렌징", "토너", "에센스", "샴푸", "바디", "향수"],
+        "home": ["수납", "선반", "조명", "커튼", "쿠션", "매트", "식기", "컵", "인테리어", "가구", "침구", "이불", "베개", "화분", "디퓨저"],
     }
     for cat, keywords in hints.items():
         if any(k in text for k in keywords):
