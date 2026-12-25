@@ -67,7 +67,13 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
       setDetailHtml(detailRes.value.html || "");
       setDetailSections(detailRes.value.sections || []);
     }
-    if (copyRes.status === "fulfilled") setCopyResult(copyRes.value);
+    if (copyRes.status === "fulfilled") {
+      const cv = copyRes.value;
+      if (cv.copy && cv.copy.source === undefined && cv.source) {
+        cv.copy.source = cv.source;
+      }
+      setCopyResult(cv);
+    }
     setActiveSection("thumbnail");
     setLoading(false);
   };
@@ -145,17 +151,30 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
       {hasResult && (
         <>
           {/* Section tabs */}
-          <div style={{ display: "flex", gap: 4, marginBottom: 20, borderBottom: "1px solid var(--border)", paddingBottom: 8 }}>
+          <div style={{ display: "flex", gap: 2, marginBottom: 24, padding: 4, background: "var(--surface)", borderRadius: 12, border: "1px solid var(--border)" }}>
             {sections.map((s) => (
               <button key={s.key} onClick={() => setActiveSection(s.key)} style={{
-                background: activeSection === s.key ? "var(--accent)" : "transparent",
+                background: activeSection === s.key ? "var(--accent-gradient)" : "transparent",
                 color: activeSection === s.key ? "#fff" : "var(--text-secondary)",
-                fontSize: 13, padding: "6px 14px", border: "none", borderRadius: 6, cursor: "pointer",
+                fontSize: 12, padding: "8px 14px", border: "none", borderRadius: 8, cursor: "pointer",
+                fontWeight: activeSection === s.key ? 600 : 500, boxShadow: activeSection === s.key ? "0 2px 8px rgba(99,102,241,0.25)" : "none", transition: "all 0.2s ease",
               }}>
                 {s.label}
               </button>
             ))}
           </div>
+
+          {/* Source indicator */}
+          {copyResult?.copy?.source && (
+            <div style={{ marginBottom: 16, display: "flex", alignItems: "center", gap: 8 }}>
+              <span className={`badge ${copyResult.copy.source === "ai" ? "badge-green" : "badge-yellow"}`} style={{ fontSize: 10 }}>
+                {copyResult.copy.source === "ai" ? "AI 생성" : "스마트 템플릿"}
+              </span>
+              <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>
+                {copyResult.copy.source === "ai" ? "Claude AI가 제품에 최적화된 카피를 생성했습니다" : "카테고리별 경쟁사 분석 기반 고품질 템플릿이 적용되었습니다"}
+              </span>
+            </div>
+          )}
 
           {/* === THUMBNAIL === */}
           {activeSection === "thumbnail" && thumbnailVariants.length > 0 && (
@@ -265,7 +284,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                   </div>
                   <div>
                     <div style={{ fontSize: 11, color: "var(--text-secondary)", marginBottom: 4 }}>상세 설명</div>
-                    <div style={{ fontSize: 13, padding: 12, background: "var(--surface-2)", borderRadius: 8, whiteSpace: "pre-wrap", maxHeight: 200, overflow: "auto" }}>
+                    <div style={{ fontSize: 13, padding: 12, background: "var(--surface-2)", borderRadius: 8, whiteSpace: "pre-wrap", maxHeight: 400, overflow: "auto", lineHeight: 1.7 }}>
                       {copyResult.copy.description}
                     </div>
                   </div>
