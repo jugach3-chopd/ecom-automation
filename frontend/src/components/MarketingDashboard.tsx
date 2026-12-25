@@ -104,10 +104,13 @@ export default function MarketingDashboard({ sharedKeyword }: MarketingDashboard
 
   return (
     <div>
-      <h2 style={{ fontSize: 18, marginBottom: 8 }}>마케팅 자동화</h2>
-      <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 16 }}>
-        제품명과 예산을 입력하면 캠페인 계획, 채널별 성과 분석, A/B 테스트, 최적화 제안을 종합 실행합니다.
-      </p>
+      <div style={{ marginBottom: 20 }}>
+        <div style={{ fontSize: 11, color: "var(--text-tertiary)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6 }}>Marketing Automation</div>
+        <h2 style={{ fontSize: 20, marginBottom: 4, fontWeight: 700, letterSpacing: "-0.03em" }}>마케팅 자동화</h2>
+        <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 0 }}>
+          제품명과 예산을 입력하면 캠페인 계획, 채널별 성과 분석, A/B 테스트, 최적화 제안을 종합 실행합니다.
+        </p>
+      </div>
 
       {/* Input */}
       <div className="card" style={{ marginBottom: 20 }}>

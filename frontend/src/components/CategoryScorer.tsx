@@ -162,30 +162,33 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
 
   return (
     <div>
-      <h2 style={{ fontSize: 18, marginBottom: 8 }}>시장 분석</h2>
-      <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 16 }}>
-        키워드를 입력하면 시장 규모, 경쟁 강도, 가격 분포, 경쟁사 프로필, 진입 전략을 종합 분석합니다.
-      </p>
+      <div style={{ marginBottom: 24 }}>
+        <div style={{ fontSize: 11, color: "var(--text-tertiary)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6 }}>Market Analysis</div>
+        <h2 style={{ fontSize: 20, marginBottom: 4, fontWeight: 700, letterSpacing: "-0.03em" }}>시장 분석</h2>
+        <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 0 }}>
+          키워드를 입력하면 시장 규모, 경쟁 강도, 가격 분포, 경쟁사 프로필, 진입 전략을 종합 분석합니다.
+        </p>
+      </div>
 
-      <div style={{ display: "flex", gap: 8, marginBottom: 24 }}>
+      <div className="card" style={{ display: "flex", gap: 10, marginBottom: 28, padding: 16, alignItems: "center" }}>
         <input
           placeholder="분석할 키워드 (예: 블루투스 이어폰)"
           value={keyword}
           onChange={(e) => setKeyword(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && analyze()}
-          style={{ flex: 1, fontSize: 15, padding: "10px 14px" }}
+          style={{ flex: 1, fontSize: 15, padding: "12px 16px", background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: 10 }}
         />
-        <select value={platform} onChange={(e) => setPlatform(e.target.value)}>
+        <select value={platform} onChange={(e) => setPlatform(e.target.value)} style={{ width: "auto", padding: "12px 14px" }}>
           <option value="smartstore">스마트스토어</option>
           <option value="coupang">쿠팡</option>
           <option value="amazon">Amazon</option>
         </select>
-        <select value={region} onChange={(e) => setRegion(e.target.value)}>
+        <select value={region} onChange={(e) => setRegion(e.target.value)} style={{ width: "auto", padding: "12px 14px" }}>
           <option value="kr">한국</option>
           <option value="us">미국</option>
           <option value="jp">일본</option>
         </select>
-        <button onClick={analyze} disabled={loading} style={{ padding: "10px 24px", fontSize: 15 }}>
+        <button onClick={analyze} disabled={loading} style={{ padding: "12px 28px", fontSize: 14, whiteSpace: "nowrap" }}>
           {loading ? "분석 중..." : "분석하기"}
         </button>
       </div>
@@ -193,7 +196,7 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
       {/* Section navigation — always show when result exists or history tab selected */}
       {(result || activeSection === "history" || activeSection === "compare") && (
         <>
-          <div style={{ display: "flex", gap: 4, marginBottom: 20, borderBottom: "1px solid var(--border)", paddingBottom: 8 }}>
+          <div style={{ display: "flex", gap: 2, marginBottom: 24, padding: 4, background: "var(--surface)", borderRadius: 12, border: "1px solid var(--border)" }}>
             {sections.map((s) => {
               const disabled = !result && s.key !== "history" && s.key !== "compare";
               return (
@@ -201,12 +204,16 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
                   key={s.key}
                   onClick={() => !disabled && setActiveSection(s.key)}
                   style={{
-                    background: activeSection === s.key ? "var(--accent)" : "transparent",
-                    color: disabled ? "var(--text-secondary)" : activeSection === s.key ? "#fff" : "var(--text-secondary)",
-                    fontSize: 13,
-                    padding: "6px 14px",
+                    background: activeSection === s.key ? "var(--accent-gradient)" : "transparent",
+                    color: disabled ? "var(--text-tertiary)" : activeSection === s.key ? "#fff" : "var(--text-secondary)",
+                    fontSize: 12,
+                    padding: "8px 14px",
                     border: "none",
-                    borderRadius: 6,
+                    borderRadius: 8,
+                    boxShadow: activeSection === s.key ? "0 2px 8px rgba(99,102,241,0.25)" : "none",
+                    fontWeight: activeSection === s.key ? 600 : 500,
+                    transition: "all 0.2s ease",
+                    transform: "none",
                     cursor: disabled ? "not-allowed" : "pointer",
                     opacity: disabled ? 0.4 : 1,
                   }}

@@ -116,14 +116,17 @@ export default function MarginSimulator({ sharedData }: MarginSimulatorProps) {
 
   return (
     <div>
-      <h2 style={{ fontSize: 18, marginBottom: 8 }}>소싱 & 마진 분석</h2>
-      <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 16 }}>
-        판매 조건을 입력하면 마진 시뮬레이션, 원가 구조, 손익분기, 물량별 수익, 가격 전략을 종합 분석합니다.
-      </p>
+      <div style={{ marginBottom: 20 }}>
+        <div style={{ fontSize: 11, color: "var(--text-tertiary)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6 }}>Sourcing & Margin</div>
+        <h2 style={{ fontSize: 20, marginBottom: 4, fontWeight: 700, letterSpacing: "-0.03em" }}>소싱 & 마진 분석</h2>
+        <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 0 }}>
+          판매 조건을 입력하면 마진 시뮬레이션, 원가 구조, 손익분기, 물량별 수익, 가격 전략을 종합 분석합니다.
+        </p>
+      </div>
 
       {sharedData && (
-        <div style={{ display: "flex", gap: 8, marginBottom: 12, padding: "8px 12px", background: "rgba(59,130,246,0.1)", border: "1px solid rgba(59,130,246,0.3)", borderRadius: 6, alignItems: "center", fontSize: 13 }}>
-          <span style={{ color: "var(--accent)" }}>📊</span>
+        <div style={{ display: "flex", gap: 10, marginBottom: 16, padding: "10px 16px", background: "var(--accent-soft)", border: "1px solid rgba(99,102,241,0.15)", borderRadius: 12, alignItems: "center", fontSize: 13 }}>
+          <span style={{ color: "var(--accent)", fontWeight: 600, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em" }}>연동</span>
           <span>시장분석 &ldquo;<strong>{sharedData.keyword}</strong>&rdquo; 평균가 {sharedData.avgPrice.toLocaleString()}원이 판매가에 반영됨</span>
         </div>
       )}
@@ -170,12 +173,13 @@ export default function MarginSimulator({ sharedData }: MarginSimulatorProps) {
       {result && (
         <>
           {/* Section tabs */}
-          <div style={{ display: "flex", gap: 4, marginBottom: 20, borderBottom: "1px solid var(--border)", paddingBottom: 8 }}>
+          <div style={{ display: "flex", gap: 2, marginBottom: 24, padding: 4, background: "var(--surface)", borderRadius: 12, border: "1px solid var(--border)" }}>
             {sections.map((s) => (
               <button key={s.key} onClick={() => setActiveSection(s.key)} style={{
-                background: activeSection === s.key ? "var(--accent)" : "transparent",
+                background: activeSection === s.key ? "var(--accent-gradient)" : "transparent",
                 color: activeSection === s.key ? "#fff" : "var(--text-secondary)",
-                fontSize: 13, padding: "6px 14px", border: "none", borderRadius: 6, cursor: "pointer",
+                fontSize: 12, padding: "8px 14px", border: "none", borderRadius: 8, cursor: "pointer",
+                fontWeight: activeSection === s.key ? 600 : 500, boxShadow: activeSection === s.key ? "0 2px 8px rgba(99,102,241,0.25)" : "none", transition: "all 0.2s ease", transform: "none",
               }}>
                 {s.label}
               </button>

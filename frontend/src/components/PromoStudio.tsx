@@ -87,10 +87,13 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
 
   return (
     <div>
-      <h2 style={{ fontSize: 18, marginBottom: 8 }}>홍보 콘텐츠 생성</h2>
-      <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 16 }}>
-        제품명을 입력하면 영상 스크립트, 이미지 캐러셀, 캡션, 해시태그를 플랫폼별로 생성합니다.
-      </p>
+      <div style={{ marginBottom: 20 }}>
+        <div style={{ fontSize: 11, color: "var(--text-tertiary)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6 }}>Promotional Content</div>
+        <h2 style={{ fontSize: 20, marginBottom: 4, fontWeight: 700, letterSpacing: "-0.03em" }}>홍보 콘텐츠 생성</h2>
+        <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 0 }}>
+          제품명을 입력하면 영상 스크립트, 이미지 캐러셀, 캡션, 해시태그를 플랫폼별로 생성합니다.
+        </p>
+      </div>
 
       {/* Input */}
       <div className="card" style={{ marginBottom: 20 }}>

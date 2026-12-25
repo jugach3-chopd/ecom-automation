@@ -97,10 +97,13 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
 
   return (
     <div>
-      <h2 style={{ fontSize: 18, marginBottom: 8 }}>제품 콘텐츠 생성</h2>
-      <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 16 }}>
-        제품명을 입력하면 썸네일 A/B/C, 판매 카피, 상세페이지, SEO 태그를 한꺼번에 생성합니다.
-      </p>
+      <div style={{ marginBottom: 20 }}>
+        <div style={{ fontSize: 11, color: "var(--text-tertiary)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6 }}>Product Content</div>
+        <h2 style={{ fontSize: 20, marginBottom: 4, fontWeight: 700, letterSpacing: "-0.03em" }}>제품 콘텐츠 생성</h2>
+        <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 0 }}>
+          제품명을 입력하면 썸네일 A/B/C, 판매 카피, 상세페이지, SEO 태그를 한꺼번에 생성합니다.
+        </p>
+      </div>
 
       {/* Input */}
       <div className="card" style={{ marginBottom: 20 }}>

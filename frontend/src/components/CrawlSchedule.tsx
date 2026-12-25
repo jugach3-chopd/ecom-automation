@@ -57,10 +57,13 @@ export default function CrawlSchedule() {
 
   return (
     <div>
-      <h2 style={{ fontSize: 18, marginBottom: 8 }}>데이터 수집 스케줄</h2>
-      <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 16 }}>
-        해외 사이트는 해당 국가의 레지덴셜 IP로 크롤링하여 현지 소비자와 동일한 데이터를 수집합니다.
-      </p>
+      <div style={{ marginBottom: 20 }}>
+        <div style={{ fontSize: 11, color: "var(--text-tertiary)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6 }}>Data Collection</div>
+        <h2 style={{ fontSize: 20, marginBottom: 4, fontWeight: 700, letterSpacing: "-0.03em" }}>데이터 수집 스케줄</h2>
+        <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 0 }}>
+          해외 사이트는 해당 국가의 레지덴셜 IP로 크롤링하여 현지 소비자와 동일한 데이터를 수집합니다.
+        </p>
+      </div>
 
       {/* KPI summary */}
       <div className="grid grid-4" style={{ marginBottom: 20 }}>
