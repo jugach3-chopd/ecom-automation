@@ -217,31 +217,68 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                       </h2>
                       <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>{v.style?.replace(/_/g, " ")}</span>
                     </div>
-                    {/* Image placeholder */}
-                    <div style={{
-                      background: "linear-gradient(135deg, var(--surface-2), var(--border))",
-                      borderRadius: 8, aspectRatio: "1/1", display: "flex", flexDirection: "column",
-                      alignItems: "center", justifyContent: "center", marginBottom: 12, position: "relative", overflow: "hidden",
-                    }}>
-                      <div style={{ fontSize: 48, marginBottom: 8 }}>
-                        {category === "fashion" ? "👕" : category === "food" ? "🍜" : category === "beauty" ? "💄" : category === "home" ? "🏠" : "📱"}
-                      </div>
-                      <div style={{ fontSize: 16, fontWeight: 700, textAlign: "center", padding: "0 20px" }}>
-                        {v.text_overlay?.elements?.[0]?.text || product}
-                      </div>
-                      <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 4 }}>
-                        {v.dimensions?.[0]}x{v.dimensions?.[1]}
-                      </div>
-                      {/* Badge overlay */}
-                      {v.text_overlay?.elements?.[1] && (
+                    {/* Professional thumbnail mockup */}
+                    {(() => {
+                      const palettes: Record<string, { bg: string; accent: string; text: string }> = {
+                        clean_white: { bg: "linear-gradient(180deg, #FFFFFF 0%, #F5F5F7 100%)", accent: "#1A1A1A", text: "#333" },
+                        lifestyle: { bg: "linear-gradient(135deg, #FEF3E2 0%, #F0E6D6 50%, #E8DCC8 100%)", accent: "#8B6914", text: "#4A3728" },
+                        gradient: { bg: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)", accent: "#FFD700", text: "#fff" },
+                        comparison: { bg: "linear-gradient(135deg, #1a1a2e 0%, #16213e 100%)", accent: "#00d4ff", text: "#fff" },
+                        infographic: { bg: "linear-gradient(180deg, #F8FAFC 0%, #E2E8F0 100%)", accent: "#3B82F6", text: "#1E293B" },
+                      };
+                      const p = palettes[v.style] || palettes.clean_white;
+                      const badgeEl = v.text_overlay?.elements?.[1];
+                      const mainText = v.text_overlay?.elements?.[0]?.text || product;
+                      const isLight = ["clean_white", "infographic"].includes(v.style);
+                      return (
                         <div style={{
-                          position: "absolute", top: 12, left: 12, background: v.text_overlay.elements[1].bg_color || "var(--accent)",
-                          color: "#fff", padding: "4px 12px", borderRadius: 4, fontSize: 12, fontWeight: 700,
+                          background: p.bg, borderRadius: 8, aspectRatio: "1/1", display: "flex", flexDirection: "column",
+                          alignItems: "center", justifyContent: "center", marginBottom: 12, position: "relative", overflow: "hidden",
+                          border: isLight ? "1px solid #E5E7EB" : "none",
                         }}>
-                          {v.text_overlay.elements[1].text}
+                          {/* Badge */}
+                          {badgeEl && (
+                            <div style={{
+                              position: "absolute", top: 16, left: 16, background: badgeEl.bg_color || "#FF6B35",
+                              color: "#fff", padding: "6px 16px", borderRadius: 6, fontSize: 13, fontWeight: 800, letterSpacing: "0.05em",
+                              boxShadow: "0 2px 8px rgba(0,0,0,0.15)",
+                            }}>
+                              {badgeEl.text}
+                            </div>
+                          )}
+                          {/* Product visual area */}
+                          <div style={{
+                            width: 120, height: 120, borderRadius: "50%",
+                            background: isLight ? "rgba(0,0,0,0.04)" : "rgba(255,255,255,0.1)",
+                            display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 20,
+                            border: `2px solid ${isLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.15)"}`,
+                          }}>
+                            <div style={{ fontSize: 11, color: isLight ? "#999" : "rgba(255,255,255,0.5)", textAlign: "center", lineHeight: 1.3 }}>
+                              제품 이미지<br/>영역
+                            </div>
+                          </div>
+                          {/* Main copy text */}
+                          <div style={{
+                            fontSize: 22, fontWeight: 800, color: p.text, textAlign: "center",
+                            padding: "0 24px", lineHeight: 1.3, letterSpacing: "-0.02em",
+                          }}>
+                            {mainText}
+                          </div>
+                          {/* Sub text */}
+                          <div style={{
+                            fontSize: 12, color: isLight ? "#999" : "rgba(255,255,255,0.6)",
+                            marginTop: 8, letterSpacing: "0.05em",
+                          }}>
+                            {product} | {v.dimensions?.[0]}×{v.dimensions?.[1]}
+                          </div>
+                          {/* Bottom accent bar */}
+                          <div style={{
+                            position: "absolute", bottom: 0, left: 0, right: 0, height: 4,
+                            background: badgeEl?.bg_color || p.accent,
+                          }} />
                         </div>
-                      )}
-                    </div>
+                      );
+                    })()}
                     {/* Concept & color palette */}
                     <div style={{ fontSize: 12 }}>
                       <div style={{ marginBottom: 6 }}>

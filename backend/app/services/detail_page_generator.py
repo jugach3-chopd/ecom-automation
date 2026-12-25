@@ -378,26 +378,39 @@ def generate_detail_page_html(req: DetailPageRequest, sections: list[str], copy_
         section_copy = copy_data.get(section, {})
 
         if section == "hero":
-            img = req.images[0] if req.images else "/placeholder-hero.jpg"
             kw_text = " · ".join(req.keywords[:3]) if req.keywords else ""
-            html_parts.append(
-                reg["html"].format(
-                    hero_img=img,
-                    product_name=req.product_name,
-                    headline=section_copy.get("headline", req.product_name),
-                    sub_headline=section_copy.get("sub_headline", kw_text),
-                )
-            )
+            headline = section_copy.get("headline", req.product_name)
+            sub_hl = section_copy.get("sub_headline", kw_text)
+            cat_gradients = {
+                "electronics": "linear-gradient(135deg, #0f0c29, #302b63, #24243e)",
+                "fashion": "linear-gradient(135deg, #2c3e50, #4ca1af)",
+                "food": "linear-gradient(135deg, #f5af19, #f12711)",
+                "beauty": "linear-gradient(135deg, #ee9ca7, #ffdde1)",
+                "home": "linear-gradient(135deg, #667eea, #764ba2)",
+            }
+            grad = cat_gradients.get(req.category_type, cat_gradients["electronics"])
+            hero_html = f'''<section class="hero" style="background:{grad};padding:80px 40px;text-align:center;border-radius:12px;">
+              <div style="width:100px;height:100px;border-radius:50%;background:rgba(255,255,255,0.15);margin:0 auto 24px;display:flex;align-items:center;justify-content:center;border:2px solid rgba(255,255,255,0.2);">
+                <span style="font-size:12px;color:rgba(255,255,255,0.5);">제품 이미지</span>
+              </div>
+              <h1 style="font-size:28px;font-weight:800;color:#fff;margin:0 0 8px;text-shadow:0 2px 8px rgba(0,0,0,0.3);">{headline}</h1>
+              <p style="font-size:16px;color:rgba(255,255,255,0.85);margin:0;">{sub_hl}</p>
+            </section>'''
+            html_parts.append(hero_html)
         elif section == "usp_3":
             usp_source = section_copy.get("items", req.usps)
             if not usp_source:
                 usp_source = _get_fallback_data(req, "usps")
             items_html = ""
-            icons = ["🚀", "🛡️", "✨", "💎", "⚡"]
+            icon_colors = ["#6366f1", "#22c55e", "#f59e0b"]
+            icon_symbols = ["⚡", "🛡️", "✨"]
             for i, item in enumerate(usp_source[:3]):
                 if isinstance(item, str):
                     item = {"title": item, "desc": ""}
-                items_html += f'<div class="usp-item"><div style="font-size:48px">{icons[i % len(icons)]}</div><h3>{item.get("title", "")}</h3><p>{item.get("desc", "")}</p></div>'
+                color = icon_colors[i % 3]
+                items_html += f'''<div class="usp-item">
+                  <div style="width:64px;height:64px;border-radius:16px;background:{color}15;display:flex;align-items:center;justify-content:center;margin:0 auto 12px;font-size:28px;">{icon_symbols[i % 3]}</div>
+                  <h3>{item.get("title", "")}</h3><p>{item.get("desc", "")}</p></div>'''
             html_parts.append(reg["html"].format(usp_items=items_html))
         elif section == "spec":
             specs = req.specs
@@ -449,8 +462,10 @@ def generate_detail_page_html(req: DetailPageRequest, sections: list[str], copy_
                 {"text": "선물로도 최고의 선택"},
             ]
             items_html = ""
-            for s in scenarios[:4]:
-                items_html += f'<div class="scenario-item"><div style="background:#f0f0f0;border-radius:12px;padding:40px;text-align:center;font-size:48px">📸</div><p>{s.get("text","")}</p></div>'
+            scenario_colors = ["#EEF2FF", "#ECFDF5", "#FEF3C7", "#FDE8E8"]
+            scenario_icons = ["🎧", "🏃", "💤", "💻"]
+            for i, s in enumerate(scenarios[:4]):
+                items_html += f'<div class="scenario-item"><div style="background:{scenario_colors[i % 4]};border-radius:12px;padding:32px;text-align:center;"><div style="font-size:36px;margin-bottom:8px">{scenario_icons[i % 4]}</div><p style="margin:0;font-size:14px;font-weight:600;color:#333">{s.get("text","")}</p></div></div>'
             html_parts.append(reg["html"].format(scenario_items=items_html))
         elif section == "bundle":
             items = req.bundle_items if req.bundle_items else [
@@ -459,8 +474,9 @@ def generate_detail_page_html(req: DetailPageRequest, sections: list[str], copy_
                 {"name": "사용 설명서", "qty": "1부"},
             ]
             items_html = ""
-            for b in items[:5]:
-                items_html += f'<div class="bundle-item" style="text-align:center"><div style="background:#f0f0f0;border-radius:8px;padding:20px;font-size:32px">📦</div><p>{b.get("name","")}</p><span style="color:#666;font-size:13px">{b.get("qty","")}</span></div>'
+            bundle_icons = ["📱", "🔌", "📋", "🎁", "🛡️"]
+            for i, b in enumerate(items[:5]):
+                items_html += f'<div class="bundle-item" style="text-align:center;flex:1"><div style="background:#f8f9fa;border-radius:12px;padding:24px;font-size:28px;border:1px solid #eee">{bundle_icons[i % 5]}</div><p style="font-weight:600;margin:8px 0 2px">{b.get("name","")}</p><span style="color:#666;font-size:13px">{b.get("qty","")}</span></div>'
             html_parts.append(reg["html"].format(items=items_html))
         elif section == "cta":
             html_parts.append(
