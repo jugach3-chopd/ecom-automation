@@ -218,6 +218,42 @@ export default function MarginSimulator({ sharedData }: MarginSimulatorProps) {
                 ))}
               </div>
 
+              {/* 내보내기 */}
+              <div style={{ display: "flex", gap: 8, marginBottom: 20 }}>
+                <button onClick={() => {
+                  const base = result.simulations.find((s: any) => s.scenario === "base") || result.simulations[0];
+                  const proj = result.projections;
+                  const rows = [
+                    ["마진 분석 결과"],
+                    ["판매가", price.toLocaleString() + "원"],
+                    ["소싱원가", cost.toLocaleString() + "원"],
+                    ["플랫폼", fees[platform]?.[0] || platform],
+                    ["물류비", logistics.toLocaleString() + "원"],
+                    ["광고비", adRatio + "%"],
+                    ["월 판매량", monthlySales + "개"],
+                    [""],
+                    ["시나리오", "판매가", "순이익", "마진율"],
+                    ...result.simulations.map((s: any) => [scenarioLabel[s.scenario] || s.scenario, s.selling_price_krw, s.net_profit_krw, s.margin_pct + "%"]),
+                    [""],
+                    ["예상 수익"],
+                    ["월간 매출", proj.monthly.revenue.toLocaleString() + "원", "순이익", proj.monthly.profit.toLocaleString() + "원"],
+                    ["연간 매출", proj.annual.revenue.toLocaleString() + "원", "순이익", proj.annual.profit.toLocaleString() + "원"],
+                  ];
+                  const csv = rows.map(r => r.join(",")).join("\n");
+                  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
+                  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "margin_analysis.csv"; a.click();
+                }} style={{ padding: "6px 16px", fontSize: 13, background: "var(--surface)", border: "1px solid var(--border)" }}>
+                  📊 CSV 다운로드
+                </button>
+                <button onClick={() => {
+                  const data = { price, cost, platform, logistics, adRatio, monthlySales, simulations: result.simulations, projections: result.projections, cost_structure: result.cost_structure, breakeven: result.breakeven };
+                  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+                  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "margin_analysis.json"; a.click();
+                }} style={{ padding: "6px 16px", fontSize: 13, background: "var(--surface)", border: "1px solid var(--border)" }}>
+                  📋 JSON 다운로드
+                </button>
+              </div>
+
               {/* Projections */}
               <div className="card">
                 <h2>예상 수익 (월 {monthlySales}개 판매 기준)</h2>
