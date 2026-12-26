@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type ChangeEvent, useEffect, useRef, useState } from "react";
 
 interface PromoStudioProps {
   sharedKeyword?: string;
@@ -9,7 +9,9 @@ interface PromoStudioProps {
 type Status = "idle" | "loading" | "done" | "error";
 type ImageState = { status: Status; url?: string };
 type ImageJob = { role: string; prompt: string };
-type SlideText = { headline: string; body: string };
+type Text = Record<string, string>;
+type Edit = { text: Text; edited: boolean; onEdit: (value: Text) => void; onReset: () => void };
+type Field = { key: string; label: string; rows?: number };
 type Photo = { id: string; name: string; url: string };
 
 const PLATFORMS: Record<string, string> = {
@@ -104,9 +106,85 @@ function VariantTabs({ labels, selected, onSelect }: { labels: string[]; selecte
   );
 }
 
-function Slide({ slide, text, edited, onEdit, onReset, image, photos, choice, onChoose }: {
-  slide: any; text: SlideText; edited: boolean; onEdit: (value: SlideText) => void; onReset: () => void;
-  image?: ImageState; photos: Photo[]; choice: string; onChoose: (value: string) => void;
+function EditToggle({ label, open, onToggle }: { label: string; open: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" aria-expanded={open} aria-label={label} onClick={onToggle}
+      style={{ fontSize: 12, padding: "4px 10px", whiteSpace: "nowrap", background: "var(--surface-2)", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
+      {open ? "수정 닫기" : "문구 수정"}
+    </button>
+  );
+}
+
+function EditFields({ fields, edit }: { fields: Field[]; edit: Edit }) {
+  const props = (key: string) => ({
+    value: edit.text[key],
+    onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => edit.onEdit({ ...edit.text, [key]: e.target.value }),
+  });
+  return (
+    <div style={{ display: "grid", gap: 6, marginTop: 6, fontSize: 12 }}>
+      {fields.map(({ key, label, rows }) => (
+        <label key={key} style={{ display: "grid", gap: 4 }}>
+          <span style={muted}>{label}</span>
+          {rows
+            ? <textarea rows={rows} {...props(key)} style={{ width: "100%", fontSize: 13, lineHeight: 1.6, resize: "vertical", boxSizing: "border-box" }} />
+            : <input {...props(key)} style={{ width: "100%", fontSize: 13 }} />}
+        </label>
+      ))}
+      <button type="button" onClick={edit.onReset} disabled={!edit.edited}
+        style={{ justifySelf: "start", fontSize: 12, padding: "4px 10px", background: "transparent", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
+        AI 문구로 되돌리기
+      </button>
+    </div>
+  );
+}
+
+function Scene({ number, duration, edit }: { number: number; duration: number; edit: Edit }) {
+  const [editing, setEditing] = useState(false);
+  const { text } = edit;
+  return (
+    <li style={{ display: "grid", gridTemplateColumns: "48px minmax(0, 1fr) auto", gap: 12, padding: "14px 0", borderTop: "1px solid var(--border)", alignItems: "start" }}>
+      <div style={{ fontSize: 13, ...muted }}>{number}컷<br />{duration}초</div>
+      {editing ? (
+        // Own row at full width, so the fields stay usable on a phone.
+        <div style={{ gridColumn: "1 / -1", gridRow: 2 }}>
+          <EditFields edit={edit} fields={[
+            { key: "text_overlay", label: "자막" }, { key: "narration", label: "내레이션", rows: 2 }, { key: "description", label: "화면", rows: 2 },
+          ]} />
+        </div>
+      ) : (
+        <div style={{ display: "grid", gap: 4, fontSize: 14, lineHeight: 1.6, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+          <strong style={{ fontSize: 16 }}>{text.text_overlay}</strong>
+          {text.narration && <span>{text.narration}</span>}
+          <span style={{ fontSize: 13, ...muted }}>화면: {text.description}</span>
+        </div>
+      )}
+      <div style={{ gridColumn: 3, gridRow: 1 }}>
+        <EditToggle label={`${number}컷 문구 수정`} open={editing} onToggle={() => setEditing(!editing)} />
+      </div>
+    </li>
+  );
+}
+
+function Caption({ label, edit }: { label: string; edit: Edit }) {
+  const [editing, setEditing] = useState(false);
+  return (
+    <div className="card">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+        <strong style={{ fontSize: 13 }}>{label}</strong>
+        <span style={{ display: "flex", gap: 6 }}>
+          <EditToggle label={`${label} 캡션 수정`} open={editing} onToggle={() => setEditing(!editing)} />
+          <CopyButton text={edit.text.caption} />
+        </span>
+      </div>
+      {editing
+        ? <EditFields edit={edit} fields={[{ key: "caption", label: "캡션과 해시태그", rows: 12 }]} />
+        : <div style={{ fontSize: 14, lineHeight: 1.7, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{edit.text.caption}</div>}
+    </div>
+  );
+}
+
+function Slide({ slide, edit, image, photos, choice, onChoose }: {
+  slide: any; edit: Edit; image?: ImageState; photos: Photo[]; choice: string; onChoose: (value: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -139,8 +217,8 @@ function Slide({ slide, text, edited, onEdit, onReset, image, photos, choice, on
         )}
         <div style={{ position: "absolute", inset: 0, background: "linear-gradient(to bottom, rgba(0,0,0,0.72), rgba(0,0,0,0.35) 45%, rgba(0,0,0,0) 75%)" }} />
         <div style={{ position: "absolute", top: 0, left: 0, right: 0, padding: 20, wordBreak: "keep-all", overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>
-          <div style={{ fontSize: 22, fontWeight: 800, lineHeight: 1.3, marginBottom: 8 }}>{text.headline}</div>
-          <div style={{ fontSize: 14, lineHeight: 1.5 }}>{text.body}</div>
+          <div style={{ fontSize: 22, fontWeight: 800, lineHeight: 1.3, marginBottom: 8 }}>{edit.text.headline}</div>
+          <div style={{ fontSize: 14, lineHeight: 1.5 }}>{edit.text.body}</div>
         </div>
       </div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 6, fontSize: 12, ...muted }}>
@@ -150,32 +228,13 @@ function Slide({ slide, text, edited, onEdit, onReset, image, photos, choice, on
           {image?.status === "error" && " · 이미지 생성 실패"}
         </span>
         <span style={{ display: "flex", gap: 6 }}>
-          <button type="button" aria-expanded={editing} aria-label={`${slide.slide_number}장 문구 수정`} onClick={() => setEditing(!editing)}
-            style={{ fontSize: 12, padding: "4px 10px", background: "var(--surface-2)", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
-            {editing ? "수정 닫기" : "문구 수정"}
-          </button>
+          <EditToggle label={`${slide.slide_number}장 문구 수정`} open={editing} onToggle={() => setEditing(!editing)} />
           <button onClick={download} disabled={saving || image?.status === "loading"} style={{ fontSize: 12, padding: "4px 10px" }}>
             {saving ? "저장 중" : "PNG 저장"}
           </button>
         </span>
       </div>
-      {editing && (
-        <div style={{ display: "grid", gap: 6, marginTop: 6, fontSize: 12 }}>
-          <label style={{ display: "grid", gap: 4 }}>
-            <span style={muted}>제목</span>
-            <input value={text.headline} onChange={(e) => onEdit({ ...text, headline: e.target.value })} style={{ width: "100%", fontSize: 13 }} />
-          </label>
-          <label style={{ display: "grid", gap: 4 }}>
-            <span style={muted}>본문</span>
-            <textarea rows={3} value={text.body} onChange={(e) => onEdit({ ...text, body: e.target.value })}
-              style={{ width: "100%", fontSize: 13, resize: "vertical", boxSizing: "border-box" }} />
-          </label>
-          <button type="button" onClick={onReset} disabled={!edited}
-            style={{ justifySelf: "start", fontSize: 12, padding: "4px 10px", background: "transparent", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
-            AI 문구로 되돌리기
-          </button>
-        </div>
-      )}
+      {editing && <EditFields edit={edit} fields={[{ key: "headline", label: "제목" }, { key: "body", label: "본문", rows: 3 }]} />}
       {photos.length > 0 && (
         <select aria-label={`${slide.slide_number}장 이미지 선택`} value={choice} onChange={(e) => onChoose(e.target.value)}
           style={{ width: "100%", marginTop: 6, fontSize: 12 }}>
@@ -208,7 +267,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [photoError, setPhotoError] = useState("");
   const [choices, setChoices] = useState<Record<string, string>>({});
-  const [edits, setEdits] = useState<Record<string, SlideText>>({});
+  const [edits, setEdits] = useState<Record<string, Text>>({});
   const fileInput = useRef<HTMLInputElement>(null);
   const photosRef = useRef<Photo[]>([]);
   photosRef.current = photos;
@@ -316,6 +375,16 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const started = Object.values(status).some((s) => s !== "idle");
   const video = videos[videoIdx];
   const carousel = carousels[imageIdx];
+  const editOf = (key: string, original: Text): Edit => ({
+    text: edits[key] || original,
+    edited: key in edits,
+    onEdit: (value) => setEdits((prev) => ({ ...prev, [key]: value })),
+    onReset: () => setEdits(({ [key]: _, ...rest }) => rest),
+  });
+  const scenes = (video?.script.scenes || []).map((s: any, i: number) => ({
+    duration: s.duration_sec,
+    edit: editOf(`scene-${videoIdx}-${i}`, { text_overlay: s.text_overlay || "", narration: s.narration || "", description: s.description || "" }),
+  }));
   const captions = [
     ...videos.map((v: any) => ({ label: `영상 ${v.variant} · ${VIDEO_TYPES[v.video_type] || v.video_type}`, text: v.caption.caption })),
     ...carousels.map((v: any) => ({ label: `캐러셀 ${v.variant} · ${v.template_name}`, text: v.caption.caption })),
@@ -407,19 +476,12 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
                   <div className="card">
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
                       <h2 style={{ margin: 0 }}>{video.script.total_duration}초 · {video.script.scenes.length}컷</h2>
-                      <CopyButton text={video.script.scenes.map((s: any, i: number) =>
-                        `[${i + 1}컷 ${s.duration_sec}초]\n화면: ${s.description}\n자막: ${s.text_overlay}\n내레이션: ${s.narration || "-"}`).join("\n\n")} />
+                      <CopyButton text={scenes.map(({ duration, edit }: { duration: number; edit: Edit }, i: number) =>
+                        `[${i + 1}컷 ${duration}초]\n화면: ${edit.text.description}\n자막: ${edit.text.text_overlay}\n내레이션: ${edit.text.narration || "-"}`).join("\n\n")} />
                     </div>
                     <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>
-                      {video.script.scenes.map((s: any, i: number) => (
-                        <li key={i} style={{ display: "grid", gridTemplateColumns: "48px 1fr", gap: 12, padding: "14px 0", borderTop: "1px solid var(--border)" }}>
-                          <div style={{ fontSize: 13, ...muted }}>{i + 1}컷<br />{s.duration_sec}초</div>
-                          <div style={{ display: "grid", gap: 4, fontSize: 14, lineHeight: 1.6 }}>
-                            <strong style={{ fontSize: 16 }}>{s.text_overlay}</strong>
-                            {s.narration && <span>{s.narration}</span>}
-                            <span style={{ fontSize: 13, ...muted }}>화면: {s.description}</span>
-                          </div>
-                        </li>
+                      {scenes.map(({ duration, edit }: { duration: number; edit: Edit }, i: number) => (
+                        <Scene key={`${videoIdx}-${i}`} number={i + 1} duration={duration} edit={edit} />
                       ))}
                     </ol>
                   </div>
@@ -454,9 +516,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
                       const chosen = choices[key] === "ai" ? undefined : photos.find((p) => p.id === choices[key]) || photos[i % photos.length];
                       return (
                         <Slide key={key} slide={s} photos={photos} choice={chosen?.id || "ai"}
-                          text={edits[key] || { headline: s.headline, body: s.body }} edited={key in edits}
-                          onEdit={(value) => setEdits((prev) => ({ ...prev, [key]: value }))}
-                          onReset={() => setEdits(({ [key]: _, ...rest }) => rest)}
+                          edit={editOf(`slide-${key}`, { headline: s.headline, body: s.body })}
                           image={chosen ? { status: "done", url: chosen.url } : images[s.image_role]}
                           onChoose={(value) => setChoices((prev) => ({ ...prev, [key]: value }))} />
                       );
@@ -536,15 +596,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
                 </div>
               )}
               <div className="grid grid-2">
-                {captions.map((c) => (
-                  <div key={c.label} className="card">
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-                      <strong style={{ fontSize: 13 }}>{c.label}</strong>
-                      <CopyButton text={c.text} />
-                    </div>
-                    <div style={{ fontSize: 14, lineHeight: 1.7, whiteSpace: "pre-wrap" }}>{c.text}</div>
-                  </div>
-                ))}
+                {captions.map((c) => <Caption key={c.label} label={c.label} edit={editOf(`caption-${c.label}`, { caption: c.text })} />)}
               </div>
             </div>
           )}
