@@ -17,3 +17,4 @@ dl.log
 dl_models.sh
 christmas-tree.html
 *.db
+backend/generated_images/
