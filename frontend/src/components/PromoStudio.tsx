@@ -2,18 +2,18 @@
 
 import { type ChangeEvent, type Ref, useEffect, useRef, useState } from "react";
 import { load, loadAll, remove, save } from "@/lib/browserStore";
+import {
+  ADDED_SCENE, blankResult, ImportError, MAX_PHOTOS, readExport, restoreFiles,
+  type ImageJob, type ImageState, type Result, type SavedPhoto, type Status, type Text,
+} from "@/lib/promoResult";
 
 interface PromoStudioProps {
   sharedKeyword?: string;
 }
 
-type Status = "idle" | "loading" | "done" | "error";
-type ImageState = { status: Status; url?: string };
-type ImageJob = { role: string; prompt: string };
-type Text = Record<string, string>;
 type Edit = { text: Text; edited: boolean; onEdit: (value: Text) => void; onReset: () => void };
 type Field = { key: string; label: string; rows?: number; numeric?: boolean };
-type Photo = { id: string; name: string; url: string; file: Blob };
+type Photo = SavedPhoto & { url: string };
 
 const PLATFORMS: Record<string, string> = {
   instagram_reels: "Instagram Reels", youtube_shorts: "YouTube Shorts", tiktok: "TikTok",
@@ -39,8 +39,6 @@ async function post(path: string, body: unknown) {
 }
 
 const VARIANTS = 3;
-const MAX_PHOTOS = 10;
-const ADDED_SCENE = 1000;
 // Change the version when the saved shape changes, so old data is not restored into new code.
 const RESULT_KEY = "promo-result-v2:";
 const PHOTOS_KEY = "promo-result-photos-v2:";
@@ -49,21 +47,9 @@ const CURRENT_KEY = "promo-current-v2";
 const OLD_STATE_KEY = "promo-state-v1";
 const OLD_PHOTOS_KEY = "promo-photos-v1";
 
-type SavedPhoto = Omit<Photo, "url">;
 type SavedItem = { id: string; name: string; createdAt: number };
 
 const newId = () => `${Date.now()}-${Math.random()}`;
-
-const blankResult = () => ({
-  createdAt: Date.now(), product: "", platform: "instagram_reels", usps: "", price: "", section: "video",
-  trends: null as any, videos: [] as any[], carousels: [] as any[], imageJobs: [] as ImageJob[],
-  images: {} as Record<string, ImageState>,
-  status: { trend: "idle", video: "idle", image: "idle" } as Record<string, Status>,
-  videoIdx: 0, imageIdx: 0, resultName: "", interrupted: false,
-  choices: {} as Record<string, string>, edits: {} as Record<string, Text>,
-  orders: {} as Record<number, number[]>, beforeRemoval: {} as Record<number, number[]>, nextScene: ADDED_SCENE,
-});
-type Result = ReturnType<typeof blankResult>;
 
 const nameOf = (result: { resultName: string; product: string }) => result.resultName || result.product.trim();
 
@@ -350,6 +336,9 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const [items, setItems] = useState<SavedItem[]>([]);
   const mounted = useRef(false);
   const [exportState, setExportState] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState("");
+  const importInput = useRef<HTMLInputElement>(null);
   const exportArea = useRef<HTMLDivElement>(null);
   const [saveFailed, setSaveFailed] = useState(false);
 
@@ -449,6 +438,11 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     return () => { cancelled = true; };
   }, []);
 
+  const currentResult = (): Result => ({
+    createdAt, product, platform, usps, price, section, trends, videos, carousels, imageJobs, images, status,
+    videoIdx, imageIdx, resultName, interrupted, choices, edits, orders, beforeRemoval, nextScene: nextScene.current,
+  });
+
   // An untouched blank form is not worth keeping.
   const worthSaving = !!nameOf({ resultName, product }) || photos.length > 0;
 
@@ -461,11 +455,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
       if (!old) return [{ id: resultId, name, createdAt }, ...prev];
       return old.name === name ? prev : prev.map((item) => (item === old ? { ...item, name } : item));
     });
-    const result: Result = {
-      createdAt, product, platform, usps, price, section, trends, videos, carousels, imageJobs, images, status,
-      videoIdx, imageIdx, resultName, interrupted, choices, edits, orders, beforeRemoval, nextScene: nextScene.current,
-    };
-    (worthSaving ? save(RESULT_KEY + resultId, result) : remove(RESULT_KEY + resultId, PHOTOS_KEY + resultId)).catch(() => setSaveFailed(true));
+    (worthSaving ? save(RESULT_KEY + resultId, currentResult()) : remove(RESULT_KEY + resultId, PHOTOS_KEY + resultId)).catch(() => setSaveFailed(true));
   }, [restored, worthSaving, resultId, createdAt, product, platform, usps, price, section, trends, videos, carousels, imageJobs, images, status,
     videoIdx, imageIdx, resultName, interrupted, choices, edits, orders, beforeRemoval]);
 
@@ -516,7 +506,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
 
   const generateAll = async () => {
     const name = product.trim();
-    if (!name || busy || exporting || !restored) return;
+    if (!name || busy || exporting || importing || !restored) return;
     const run = ++runId.current;
     setResultName(name); setInterrupted(false);
     // Keep the finished result and put the new one beside it.
@@ -650,6 +640,8 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
       addText("캐러셀 문구.txt", carousels.map((v, i) => `■ 캐러셀 ${v.variant} · ${v.template_name}\n\n${
         slidesOf(i).map(({ slide, edit }: any) => `[${slide.slide_number}장]\n${edit.text.headline}\n${edit.text.body}`).join("\n\n")}`));
 
+      Object.assign(files, await restoreFiles(currentResult(), photos));
+
       await document.fonts.ready;
       const slides = Array.from(exportArea.current.children) as HTMLElement[];
       for (const [i, slide] of slides.entries()) {
@@ -675,6 +667,24 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   };
   const exporting = exportState !== "" && exportState !== "failed";
 
+  const importResult = async (file: File) => {
+    setImportError(""); setImporting(true);
+    try {
+      const { result, photos: imported } = await readExport(file);
+      // AI images stay on the server that made them. Missing ones can be generated again.
+      await Promise.all(Object.entries(result.images).map(async ([role, image]) => {
+        const found = await fetch(image.url!, { method: "HEAD" }).then((res) => res.ok, () => false);
+        if (!found) result.images[role] = { status: "error" };
+      }));
+      if (mounted.current) show(newId(), result, imported);
+    } catch (error) {
+      if (!(error instanceof ImportError)) console.error("import failed", error);
+      setImportError(error instanceof ImportError ? error.message : "파일을 불러오지 못했습니다. 다시 시도해 주세요.");
+    } finally {
+      setImporting(false);
+    }
+  };
+
   return (
     <div>
       <div style={{ marginBottom: 20 }}>
@@ -684,40 +694,45 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
         </p>
       </div>
 
-      {items.length > 0 && (
-        <div className="card" style={{ marginBottom: 20 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 12 }}>
-            <h2 style={{ margin: 0 }}>저장된 결과 {items.length}개</h2>
-            <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <button type="button" onClick={exportResult} disabled={locked || exporting || videos.length + carousels.length === 0} style={{ ...smallButton, fontSize: 13, padding: "6px 14px" }}>
-                {exporting ? `내보내는 중 · ${exportState}` : "열린 결과 내보내기 (ZIP)"}
-              </button>
-              <button type="button" onClick={() => showBlank()} disabled={locked || exporting || !worthSaving} style={{ fontSize: 13, padding: "6px 14px" }}>+ 새 제품</button>
-            </span>
-          </div>
-          {exportState === "failed" && <p role="alert" style={{ fontSize: 13, margin: "0 0 12px" }}>파일로 내보내지 못했습니다. 다시 시도해 주세요.</p>}
-          <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", gap: 8, flexWrap: "wrap", maxHeight: 180, overflowY: "auto" }}>
-            {items.map((item) => {
-              const open = item.id === resultId;
-              const label = item.name || "이름 없음";
-              return (
-                <li key={item.id} style={{ display: "flex", maxWidth: "100%", borderRadius: 8, overflow: "hidden", border: `1px solid ${open ? "var(--accent)" : "var(--border)"}` }}>
-                  <button type="button" aria-current={open || undefined} onClick={() => !open && openResult(item.id)} disabled={(locked || exporting) && !open}
-                    style={{ minWidth: 0, textAlign: "left", fontSize: 13, padding: "6px 12px", borderRadius: 0, border: "none", background: open ? "var(--accent)" : "var(--surface-2)", color: open ? "#fff" : "var(--text-secondary)" }}>
-                    <span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
-                    <span style={{ display: "block", fontSize: 11, fontWeight: 400 }}>
-                      {new Date(item.createdAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
-                    </span>
-                  </button>
-                  <button type="button" aria-label={`${label} 결과 삭제`} onClick={() => removeResult(item)} disabled={locked || exporting}
-                    style={{ fontSize: 12, padding: "6px 10px", borderRadius: 0, border: "none", background: "var(--surface-2)", color: "var(--text-secondary)" }}>삭제</button>
-                </li>
-              );
-            })}
-          </ul>
-          {restored && locked && <p style={{ fontSize: 12, margin: "10px 0 0", ...muted }}>생성이 끝나면 다른 결과를 열 수 있습니다.</p>}
+      <div className="card" style={{ marginBottom: 20 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 12 }}>
+          <h2 style={{ margin: 0 }}>{items.length > 0 ? `저장된 결과 ${items.length}개` : restored ? "저장된 결과가 없습니다" : "저장된 결과"}</h2>
+          <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button type="button" onClick={exportResult} disabled={locked || exporting || importing || videos.length + carousels.length === 0} style={{ ...smallButton, fontSize: 13, padding: "6px 14px" }}>
+              {exporting ? `내보내는 중 · ${exportState}` : "열린 결과 내보내기 (ZIP)"}
+            </button>
+            <button type="button" onClick={() => importInput.current?.click()} disabled={locked || exporting || importing} style={{ ...smallButton, fontSize: 13, padding: "6px 14px" }}>
+              {importing ? "불러오는 중" : "ZIP 불러오기"}
+            </button>
+            <input ref={importInput} type="file" accept=".zip,application/zip" aria-label="내보낸 ZIP 파일" tabIndex={-1}
+              style={{ position: "absolute", width: 0, height: 0, opacity: 0 }}
+              onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) importResult(file); }} />
+            <button type="button" onClick={() => showBlank()} disabled={locked || exporting || importing || !worthSaving} style={{ fontSize: 13, padding: "6px 14px" }}>+ 새 제품</button>
+          </span>
         </div>
-      )}
+        {exportState === "failed" && <p role="alert" style={{ fontSize: 13, margin: "0 0 12px" }}>파일로 내보내지 못했습니다. 다시 시도해 주세요.</p>}
+        {importError && <p role="alert" style={{ fontSize: 13, margin: "0 0 12px" }}>{importError}</p>}
+        <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", gap: 8, flexWrap: "wrap", maxHeight: 180, overflowY: "auto" }}>
+          {items.map((item) => {
+            const open = item.id === resultId;
+            const label = item.name || "이름 없음";
+            return (
+              <li key={item.id} style={{ display: "flex", maxWidth: "100%", borderRadius: 8, overflow: "hidden", border: `1px solid ${open ? "var(--accent)" : "var(--border)"}` }}>
+                <button type="button" aria-current={open || undefined} onClick={() => !open && openResult(item.id)} disabled={(locked || exporting || importing) && !open}
+                  style={{ minWidth: 0, textAlign: "left", fontSize: 13, padding: "6px 12px", borderRadius: 0, border: "none", background: open ? "var(--accent)" : "var(--surface-2)", color: open ? "#fff" : "var(--text-secondary)" }}>
+                  <span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
+                  <span style={{ display: "block", fontSize: 11, fontWeight: 400 }}>
+                    {new Date(item.createdAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                  </span>
+                </button>
+                <button type="button" aria-label={`${label} 결과 삭제`} onClick={() => removeResult(item)} disabled={locked || exporting || importing}
+                  style={{ fontSize: 12, padding: "6px 10px", borderRadius: 0, border: "none", background: "var(--surface-2)", color: "var(--text-secondary)" }}>삭제</button>
+              </li>
+            );
+          })}
+        </ul>
+        {restored && locked && <p style={{ fontSize: 12, margin: "10px 0 0", ...muted }}>생성이 끝나면 다른 결과를 열 수 있습니다.</p>}
+      </div>
 
       <div className="card" style={{ marginBottom: 20 }}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12, alignItems: "end", fontSize: 13 }}>
@@ -740,7 +755,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
               {Object.entries(PLATFORMS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
           </label>
-          <button onClick={generateAll} disabled={busy || exporting || !restored || !product.trim()}>{busy ? "생성 중..." : "콘텐츠 생성"}</button>
+          <button onClick={generateAll} disabled={busy || exporting || importing || !restored || !product.trim()}>{busy ? "생성 중..." : "콘텐츠 생성"}</button>
         </div>
         <div style={{ marginTop: 16, paddingTop: 12, borderTop: "1px solid var(--border)", fontSize: 13 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
