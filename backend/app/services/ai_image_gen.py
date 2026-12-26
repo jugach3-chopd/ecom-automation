@@ -11,14 +11,18 @@ Falls back to SVG product renderer if all fail.
 
 import asyncio
 import hashlib
-import os
+import logging
+import re
 import time
 import urllib.parse
 from pathlib import Path
 
 import httpx
 
+from app.core.config import settings
 from app.services.product_renderer import render_product_svg
+
+logger = logging.getLogger(__name__)
 
 GENERATED_DIR = Path(__file__).resolve().parent.parent.parent / "generated_images"
 GENERATED_DIR.mkdir(exist_ok=True)
@@ -93,7 +97,9 @@ async def generate_product_image(
                 path.write_bytes(img_bytes)
                 _mark_ok(name)
                 return {"url": f"/generated/{path.name}", "provider": name, "cached": False}
-        except Exception:
+        except Exception as exc:
+            detail = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else repr(exc)
+            logger.warning("image generation via %s failed: %s", name, detail)
             _mark_fail(name)
             continue
 
@@ -117,9 +123,9 @@ async def generate_thumbnail_images(
 
 def _get_api_key(provider: str) -> str:
     keys = {
-        "huggingface": os.getenv("HF_API_TOKEN", ""),
-        "openai": os.getenv("OPENAI_API_KEY", ""),
-        "stability": os.getenv("STABILITY_API_KEY", ""),
+        "huggingface": settings.hf_api_token,
+        "openai": settings.openai_api_key,
+        "stability": settings.stability_api_key,
     }
     return keys.get(provider, "")
 
@@ -138,8 +144,21 @@ def get_provider_status() -> dict:
 
 
 _pollinations_last_call = 0.0
+_pollinations_lock = asyncio.Lock()
 
-async def _gen_pollinations(prompt: str, negative: str, w: int, h: int, _key: str) -> tuple[bytes, str]:
+
+async def _gen_pollinations(prompt: str, negative: str, w: int, h: int, key: str) -> tuple[bytes, str]:
+    # The free tier allows one image per 45s, so parallel requests must queue.
+    async with _pollinations_lock:
+        try:
+            return await _request_pollinations(prompt, negative, w, h, key)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code < 500:
+                raise
+            return await _request_pollinations(prompt, negative, w, h, key)
+
+
+async def _request_pollinations(prompt: str, negative: str, w: int, h: int, _key: str) -> tuple[bytes, str]:
     global _pollinations_last_call
     now = time.time()
     wait = 46 - (now - _pollinations_last_call)
@@ -156,7 +175,6 @@ async def _gen_pollinations(prompt: str, negative: str, w: int, h: int, _key: st
             data = resp.json()
             retry_msg = data.get("error", {}).get("message", "")
             if "Retry after" in retry_msg:
-                import re
                 m = re.search(r"Retry after (\d+)s", retry_msg)
                 if m:
                     await asyncio.sleep(int(m.group(1)) + 2)

@@ -70,7 +70,7 @@ CATEGORY_PHOTO_HINTS = {
 _PRODUCT_NAME_EN: dict[str, dict[str, str]] = {
     "electronics": {
         "default": "wireless bluetooth earbuds",
-        "이어폰": "wireless bluetooth earbuds, TWS earphones, charging case",
+        "이어폰": "pair of wireless earbuds next to an open charging case, both earbuds visible",
         "헤드폰": "over-ear headphones, premium wireless headset",
         "스피커": "portable bluetooth speaker, cylindrical design",
         "충전": "fast charging cable and adapter, USB-C",
@@ -154,8 +154,7 @@ def build_thumbnail_prompt(spec: ThumbnailSpec, analysis_patterns: dict) -> tupl
     cat = _detect_category(spec)
 
     product_en = _translate_product_for_prompt(spec.product_name, cat)
-    base_elements = [style_config["base"]]
-    base_elements.append(product_en)
+    base_elements = [product_en, style_config["base"]]
 
     hint = CATEGORY_PHOTO_HINTS.get(cat, CATEGORY_PHOTO_HINTS["electronics"])
     base_elements.append(hint)

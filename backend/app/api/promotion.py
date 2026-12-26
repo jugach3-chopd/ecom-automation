@@ -1,12 +1,26 @@
 """Promotional content analysis & generation API endpoints."""
 
-from fastapi import APIRouter
+import logging
 
-from app.services.promo_analysis import run_promo_analysis
-from app.services.video_generator import VideoContentSpec, generate_video_variants
-from app.services.image_generator import ImageContentSpec, generate_image_variants
+import httpx
+from fastapi import APIRouter, HTTPException
+
+from app.services.image_generator import ImageContentSpec
+from app.services.promo_analysis import PLATFORM_BEST_PRACTICES, run_promo_analysis
+from app.services.promo_writer import VARIANT_COUNT, write_carousel, write_video
+from app.services.trend_collector import collect_trends
+from app.services.video_generator import VideoContentSpec
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/promotion", tags=["promotion"])
+
+
+def _variant_index(data: dict) -> int:
+    index = data.get("variant_index", 0)
+    if index not in range(VARIANT_COUNT):
+        raise HTTPException(422, "variant_index 범위 오류")
+    return index
 
 
 @router.post("/analyze")
@@ -52,9 +66,23 @@ async def analyze_top100(data: dict):
     }
 
 
+@router.post("/trends")
+async def get_trends(data: dict):
+    """Collect live YouTube results for a keyword."""
+    keyword = data.get("keyword", "").strip()
+    if not keyword:
+        raise HTTPException(422, "키워드를 입력하세요")
+    try:
+        trends = await collect_trends(keyword)
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("trend collection failed: %s", type(exc).__name__)
+        raise HTTPException(502, "유튜브 트렌드 수집에 실패했습니다") from exc
+    return {**trends, "platform_tips": PLATFORM_BEST_PRACTICES.get(data.get("platform", ""), {})}
+
+
 @router.post("/video/generate")
 async def generate_videos(data: dict):
-    """Generate short-form video scripts + scene breakdowns."""
+    """Write one short-form video script variant."""
     spec = VideoContentSpec(
         product_name=data["product_name"],
         keywords=data.get("keywords", []),
@@ -65,13 +93,15 @@ async def generate_videos(data: dict):
         tone=data.get("tone", "energetic"),
         language=data.get("language", "ko"),
     )
-    variants = generate_video_variants(spec, data.get("analysis_patterns"), count=data.get("count", 3))
-    return {"variants": variants}
+    return await write_video(
+        spec, usps=data.get("usps", []), price=data.get("price", 0),
+        titles=data.get("trend_titles", []), index=_variant_index(data),
+    )
 
 
 @router.post("/image/generate")
 async def generate_images(data: dict):
-    """Generate social media image content (carousel/single)."""
+    """Write one image carousel variant."""
     spec = ImageContentSpec(
         product_name=data["product_name"],
         keywords=data.get("keywords", []),
@@ -85,5 +115,4 @@ async def generate_images(data: dict):
         reviews=data.get("reviews", []),
         usps=data.get("usps", []),
     )
-    variants = generate_image_variants(spec, data.get("analysis_patterns"), count=data.get("count", 3))
-    return {"variants": variants}
+    return await write_carousel(spec, titles=data.get("trend_titles", []), index=_variant_index(data))

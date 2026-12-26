@@ -35,11 +35,11 @@ CAROUSEL_TEMPLATES = {
         "name": "팁 리스트",
         "slides": [
             {"type": "cover", "desc": "\"알아두면 좋은 N가지 팁\""},
-            {"type": "tip_1", "desc": "팁 1 + 아이콘"},
-            {"type": "tip_2", "desc": "팁 2 + 아이콘"},
-            {"type": "tip_3", "desc": "팁 3 + 아이콘"},
-            {"type": "tip_4", "desc": "팁 4 + 아이콘"},
-            {"type": "bonus", "desc": "보너스 팁 (제품 연결)"},
+            {"type": "tip_1", "desc": "사용 목적부터 정하기"},
+            {"type": "tip_2", "desc": "상세 스펙 비교하기"},
+            {"type": "tip_3", "desc": "실제 구매 후기 확인하기"},
+            {"type": "tip_4", "desc": "교환·반품 조건 확인하기"},
+            {"type": "bonus", "desc": "지금 상세페이지에서 확인하세요"},
             {"type": "cta", "desc": "저장하고 나중에 보기"},
         ],
     },
@@ -115,7 +115,7 @@ def generate_slide_prompts(spec: ImageContentSpec) -> list[dict]:
             text = f"✅ {usp}"
         elif slide["type"] == "social_proof":
             prompt_parts.append("elegant review card design, 5 gold stars in a row, trust badge icons, clean white background, modern card UI, testimonial layout")
-            text = "⭐⭐⭐⭐⭐\n구매자 만족도 98%"
+            text = "구매 전 확인하세요\n상세페이지에서 실제 후기를 볼 수 있어요"
         elif slide["type"] == "cta":
             prompt_parts.append(f"bold call to action design, {spec.product_name}, eye-catching price tag, {palette[0]} gradient background, urgency design elements, modern sale banner")
             text = f"지금 바로 →\n{spec.price:,}원" if spec.price else "지금 바로 확인하기 →"

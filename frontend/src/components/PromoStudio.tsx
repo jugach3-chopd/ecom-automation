@@ -1,462 +1,520 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface PromoStudioProps {
   sharedKeyword?: string;
 }
 
+type Status = "idle" | "loading" | "done" | "error";
+type ImageState = { status: Status; url?: string };
+type ImageJob = { role: string; prompt: string };
+type Photo = { id: string; name: string; url: string };
+
+const PLATFORMS: Record<string, string> = {
+  instagram_reels: "Instagram Reels", youtube_shorts: "YouTube Shorts", tiktok: "TikTok",
+};
+
+const VIDEO_TYPES: Record<string, string> = {
+  product_review: "제품 리뷰", tutorial: "사용법", lifestyle: "라이프스타일", ugc_style: "UGC",
+};
+
+const TIP_LABELS: Record<string, string> = {
+  optimal_duration: "권장 길이", aspect_ratio: "화면 비율", resolution: "해상도", hook_window: "훅 구간",
+  cta: "행동 유도", posting_frequency: "게시 빈도", trend_cycle: "트렌드",
+};
+
+const SOURCES: Record<string, string> = { gemini: "Gemini", openai: "GPT", pollinations: "무료 AI" };
+
+async function post(path: string, body: unknown) {
+  const res = await fetch(`/api/v1${path}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+const VARIANTS = 3;
+const MAX_PHOTOS = 10;
+
+// Photos stay in the browser. Decoding first rejects formats it cannot show, such as HEIC.
+async function readPhoto(file: File): Promise<Photo | null> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    return { id: url, name: file.name, url };
+  } catch {
+    URL.revokeObjectURL(url);
+    return null;
+  }
+}
+
+const muted = { color: "var(--text-secondary)" };
+
+function Notice({ status, loading, error }: { status: Status; loading: string; error: string }) {
+  if (status !== "loading" && status !== "error") return null;
+  return (
+    <div className="card" role="status" style={{ textAlign: "center", padding: 32, fontSize: 14, ...muted }}>
+      {status === "loading" ? loading : error}
+    </div>
+  );
+}
+
+function Progress({ status, done }: { status: Status; done: number }) {
+  if (status !== "loading" || done === 0) return null;
+  return <p role="status" style={{ fontSize: 13, margin: "0 0 12px", ...muted }}>변형 {done}/{VARIANTS}개 완료. 나머지도 완성되는 대로 추가됩니다.</p>;
+}
+
+function SourceBadge({ source }: { source: string }) {
+  return source === "template"
+    ? <span className="badge badge-yellow">기본 템플릿 (AI 응답 실패, 다시 생성해 보세요)</span>
+    : <span className="badge badge-green">{SOURCES[source] || source} 작성</span>;
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [label, setLabel] = useState("복사");
+  return (
+    <button style={{ fontSize: 12, padding: "4px 12px" }} onClick={async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        setLabel("복사됨");
+      } catch {
+        setLabel("복사 실패");
+      }
+      setTimeout(() => setLabel("복사"), 1500);
+    }}>{label}</button>
+  );
+}
+
+function VariantTabs({ labels, selected, onSelect }: { labels: string[]; selected: number; onSelect: (i: number) => void }) {
+  return (
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+      {labels.map((label, i) => (
+        <button key={label} onClick={() => onSelect(i)} style={{
+          padding: "8px 16px", fontSize: 13, borderRadius: 8,
+          background: selected === i ? "var(--accent)" : "var(--surface-2)",
+          color: selected === i ? "#fff" : "var(--text-secondary)",
+          border: "1px solid var(--border)",
+        }}>{label}</button>
+      ))}
+    </div>
+  );
+}
+
+function Slide({ slide, image, photos, choice, onChoose }: {
+  slide: any; image?: ImageState; photos: Photo[]; choice: string; onChoose: (value: string) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [saving, setSaving] = useState(false);
+
+  const download = async () => {
+    if (!ref.current) return;
+    setSaving(true);
+    try {
+      const { default: html2canvas } = await import("html2canvas");
+      const canvas = await html2canvas(ref.current, { scale: 1080 / ref.current.offsetWidth, backgroundColor: null });
+      const link = document.createElement("a");
+      link.href = canvas.toDataURL("image/png");
+      link.download = `slide-${slide.slide_number}.png`;
+      link.click();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div>
+      <div ref={ref} style={{
+        position: "relative", aspectRatio: "1/1", overflow: "hidden", color: "#fff",
+        background: `linear-gradient(135deg, ${slide.color_primary}, #1a1a2e)`,
+      }}>
+        {image?.url && (
+          // A background, not <img>: html2canvas ignores object-fit and would stretch non-square photos.
+          <div style={{ position: "absolute", inset: 0, backgroundImage: `url("${image.url}")`, backgroundSize: "cover", backgroundPosition: "center" }} />
+        )}
+        <div style={{ position: "absolute", inset: 0, background: "linear-gradient(to bottom, rgba(0,0,0,0.72), rgba(0,0,0,0.35) 45%, rgba(0,0,0,0) 75%)" }} />
+        <div style={{ position: "absolute", top: 0, left: 0, right: 0, padding: 20, wordBreak: "keep-all" }}>
+          <div style={{ fontSize: 22, fontWeight: 800, lineHeight: 1.3, marginBottom: 8 }}>{slide.headline}</div>
+          <div style={{ fontSize: 14, lineHeight: 1.5 }}>{slide.body}</div>
+        </div>
+      </div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 6, fontSize: 12, ...muted }}>
+        <span>
+          {slide.slide_number}장
+          {image?.status === "loading" && " · 이미지 생성 중"}
+          {image?.status === "error" && " · 이미지 생성 실패"}
+        </span>
+        <button onClick={download} disabled={saving || image?.status === "loading"} style={{ fontSize: 12, padding: "4px 10px" }}>
+          {saving ? "저장 중" : "PNG 저장"}
+        </button>
+      </div>
+      {photos.length > 0 && (
+        <select aria-label={`${slide.slide_number}장 이미지 선택`} value={choice} onChange={(e) => onChoose(e.target.value)}
+          style={{ width: "100%", marginTop: 6, fontSize: 12 }}>
+          {photos.map((p, i) => <option key={p.id} value={p.id}>사진 {i + 1} · {p.name}</option>)}
+          <option value="ai">AI 이미지</option>
+        </select>
+      )}
+    </div>
+  );
+}
+
 export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const [product, setProduct] = useState("");
+  const [platform, setPlatform] = useState("instagram_reels");
+  const [usps, setUsps] = useState("");
+  const [price, setPrice] = useState("");
+  const [section, setSection] = useState("video");
+
+  const [trends, setTrends] = useState<any>(null);
+  const [videos, setVideos] = useState<any[]>([]);
+  const [carousels, setCarousels] = useState<any[]>([]);
+  const [imageJobs, setImageJobs] = useState<ImageJob[]>([]);
+  const [images, setImages] = useState<Record<string, ImageState>>({});
+  const [status, setStatus] = useState<Record<string, Status>>({ trend: "idle", video: "idle", image: "idle" });
+  const [videoIdx, setVideoIdx] = useState(0);
+  const [imageIdx, setImageIdx] = useState(0);
+  const runId = useRef(0);
+  const runName = useRef("");
+
+  const [photos, setPhotos] = useState<Photo[]>([]);
+  const [photoError, setPhotoError] = useState("");
+  const [choices, setChoices] = useState<Record<string, string>>({});
+  const fileInput = useRef<HTMLInputElement>(null);
+  const photosRef = useRef<Photo[]>([]);
+  photosRef.current = photos;
 
   useEffect(() => {
     if (sharedKeyword && !product) setProduct(sharedKeyword);
   }, [sharedKeyword]);
-  const [platform, setPlatform] = useState("instagram_reels");
-  const [loading, setLoading] = useState(false);
-  const [activeSection, setActiveSection] = useState("video");
 
-  const [analysisResult, setAnalysisResult] = useState<any>(null);
-  const [videoVariants, setVideoVariants] = useState<any[]>([]);
-  const [imageVariants, setImageVariants] = useState<any[]>([]);
-  const [selectedVideo, setSelectedVideo] = useState(0);
-  const [selectedImage, setSelectedImage] = useState(0);
+  useEffect(() => () => {
+    runId.current += 1;
+    photosRef.current.forEach((p) => URL.revokeObjectURL(p.url));
+  }, []);
+
+  const addPhotos = async (files: File[]) => {
+    const room = MAX_PHOTOS - photos.length;
+    const picked = files.slice(0, room);
+    const read = await Promise.all(picked.map(readPhoto));
+    const failed = picked.filter((_, i) => !read[i]).map((f) => f.name);
+    setPhotos((prev) => [...prev, ...read.filter((p): p is Photo => p !== null)].slice(0, MAX_PHOTOS));
+    setPhotoError([
+      failed.length > 0 && `열 수 없는 파일: ${failed.join(", ")}. JPG, PNG, WebP로 올려 주세요.`,
+      files.length > room && `사진은 최대 ${MAX_PHOTOS}장까지 쓸 수 있어 나머지는 제외했습니다.`,
+    ].filter(Boolean).join(" "));
+  };
+
+  const removePhoto = (photo: Photo) => {
+    setPhotos((prev) => prev.filter((p) => p.id !== photo.id));
+    URL.revokeObjectURL(photo.url);
+  };
+
+  const renderImages = async (jobs: ImageJob[], name: string) => {
+    const run = runId.current;
+    setImages(Object.fromEntries(jobs.map((j) => [j.role, { status: "loading" as Status }])));
+    for (const job of jobs) {
+      let result: ImageState = { status: "error" };
+      try {
+        const img = await post("/content/image/generate", { prompt: job.prompt, width: 1024, height: 1024, product_name: name });
+        if (img.url) result = { status: "done", url: img.url };
+      } catch {}
+      if (run !== runId.current) return;
+      setImages((prev) => ({ ...prev, [job.role]: result }));
+    }
+  };
+
+  const busy = Object.values(status).includes("loading");
 
   const generateAll = async () => {
-    if (!product.trim()) return;
-    setLoading(true);
-    const keywords = product.split(" ");
+    const name = product.trim();
+    if (!name || busy) return;
+    const run = ++runId.current;
+    runName.current = name;
+    const current = () => run === runId.current;
+    const mark = (key: string, value: Status) => setStatus((prev) => ({ ...prev, [key]: value }));
 
-    const [analysisRes, videoRes, imageRes] = await Promise.allSettled([
-      fetch("/api/v1/promotion/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ platform, videos: [], images: [], posts: [] }),
-      }).then((r) => r.json()),
-      fetch("/api/v1/promotion/video/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          product_name: product, keywords,
-          platform: platform.includes("instagram") ? "instagram_reels" : platform,
-          video_type: "product_review", duration_target: 30, hook_type: "benefit", tone: "energetic",
-        }),
-      }).then((r) => r.json()),
-      fetch("/api/v1/promotion/image/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          product_name: product, keywords, platform: "instagram_post",
-          template: "product_showcase", color_palette: "warm", price: 29900,
-          usps: ["고품질", "빠른배송", "합리적 가격"],
-        }),
-      }).then((r) => r.json()),
-    ]);
+    setTrends(null); setVideos([]); setCarousels([]); setImages({}); setImageJobs([]); setChoices({});
+    setVideoIdx(0); setImageIdx(0);
+    setStatus({ trend: "loading", video: "loading", image: "loading" });
 
-    if (analysisRes.status === "fulfilled") setAnalysisResult(analysisRes.value);
-    if (videoRes.status === "fulfilled") setVideoVariants(videoRes.value.variants || []);
-    if (imageRes.status === "fulfilled") setImageVariants(imageRes.value.variants || []);
-    setActiveSection("video");
-    setSelectedVideo(0);
-    setSelectedImage(0);
-    setLoading(false);
+    let titles: string[] = [];
+    try {
+      const data = await post("/promotion/trends", { keyword: name, platform });
+      if (!current()) return;
+      titles = data.top_videos.map((v: any) => v.title);
+      setTrends(data);
+      mark("trend", "done");
+    } catch {
+      if (!current()) return;
+      mark("trend", "error");
+    }
+
+    const body = {
+      product_name: name, keywords: name.split(/\s+/), trend_titles: titles,
+      usps: usps.split(",").map((u) => u.trim()).filter(Boolean),
+      price: Number(price.replace(/\D/g, "")) || 0,
+    };
+
+    // Alternate so the first script and first carousel both appear early.
+    const made = { video: 0, image: 0 };
+    for (let i = 0; i < VARIANTS; i++) {
+      try {
+        const data = await post("/promotion/video/generate", { ...body, platform, variant_index: i });
+        if (!current()) return;
+        made.video += 1;
+        setVideos((prev) => [...prev, data]);
+      } catch {}
+      if (!current()) return;
+      if (i === VARIANTS - 1) mark("video", made.video ? "done" : "error");
+
+      try {
+        const data = await post("/promotion/image/generate", { ...body, variant_index: i });
+        if (!current()) return;
+        made.image += 1;
+        setCarousels((prev) => [...prev, data]);
+        if (data.images.length) {
+          setImageJobs(data.images);
+          // Own photos replace AI images, which are slow and only approximate the product.
+          if (photosRef.current.length === 0) renderImages(data.images, name);
+        }
+      } catch {}
+      if (!current()) return;
+    }
+    mark("image", made.image ? "done" : "error");
   };
 
-  const platformLabel: Record<string, string> = {
-    youtube_shorts: "YouTube Shorts", tiktok: "TikTok", instagram_reels: "Instagram Reels",
-    instagram_post: "Instagram Post", facebook_post: "Facebook",
-  };
-
-  const hasResult = analysisResult || videoVariants.length > 0 || imageVariants.length > 0;
-
-  const sections = [
-    { key: "video", label: "영상 스크립트" },
-    { key: "image", label: "이미지 캐러셀" },
-    { key: "trend", label: "트렌드 분석" },
-    { key: "caption", label: "캡션/해시태그" },
+  const started = Object.values(status).some((s) => s !== "idle");
+  const video = videos[videoIdx];
+  const carousel = carousels[imageIdx];
+  const captions = [
+    ...videos.map((v: any) => ({ label: `영상 ${v.variant} · ${VIDEO_TYPES[v.video_type] || v.video_type}`, text: v.caption.caption })),
+    ...carousels.map((v: any) => ({ label: `캐러셀 ${v.variant} · ${v.template_name}`, text: v.caption.caption })),
   ];
-
-  const sceneIcons: Record<string, string> = {
-    hook: "🎯", product_showcase: "📦", benefit: "✨", demo: "🎬", social_proof: "⭐",
-    cta: "🔥", intro: "👋", unboxing: "📦", comparison: "⚖️", result: "🏆",
-    close: "👏", transition: "🔄",
-  };
-
-  const curVideo = videoVariants[selectedVideo];
-  const curImage = imageVariants[selectedImage];
 
   return (
     <div>
       <div style={{ marginBottom: 20 }}>
-        <div style={{ fontSize: 11, color: "var(--text-tertiary)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6 }}>Promotional Content</div>
-        <h2 style={{ fontSize: 20, marginBottom: 4, fontWeight: 700, letterSpacing: "-0.03em" }}>홍보 콘텐츠 생성</h2>
-        <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 0 }}>
-          제품명을 입력하면 영상 스크립트, 이미지 캐러셀, 캡션, 해시태그를 플랫폼별로 생성합니다.
+        <h2 style={{ fontSize: 20, marginBottom: 4, fontWeight: 700 }}>홍보 콘텐츠 생성</h2>
+        <p style={{ fontSize: 13, margin: 0, ...muted }}>
+          유튜브에서 실제로 조회수가 높은 영상을 조사해 영상 대본, 이미지 캐러셀, 캡션을 만듭니다.
         </p>
       </div>
 
-      {/* Input */}
       <div className="card" style={{ marginBottom: 20 }}>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr auto auto", gap: 8, alignItems: "flex-end" }}>
-          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
-            <span style={{ color: "var(--text-secondary)" }}>제품명</span>
-            <input
-              placeholder="예: 무선 블루투스 이어폰"
-              value={product} onChange={(e) => setProduct(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && generateAll()}
-              style={{ fontSize: 15, padding: "10px 14px" }}
-            />
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12, alignItems: "end", fontSize: 13 }}>
+          <label style={{ display: "grid", gap: 4 }}>
+            <span style={muted}>제품명</span>
+            <input placeholder="예: 무선 블루투스 이어폰" value={product} onChange={(e) => setProduct(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && generateAll()} style={{ width: "100%" }} />
           </label>
-          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
-            <span style={{ color: "var(--text-secondary)" }}>플랫폼</span>
-            <select value={platform} onChange={(e) => setPlatform(e.target.value)} style={{ padding: "10px 14px" }}>
-              {Object.entries(platformLabel).map(([k, v]) => (
-                <option key={k} value={k}>{v}</option>
-              ))}
+          <label style={{ display: "grid", gap: 4 }}>
+            <span style={muted}>제품 장점 (쉼표로 구분, 선택)</span>
+            <input placeholder="예: 방수, 가벼운 무게" value={usps} onChange={(e) => setUsps(e.target.value)} style={{ width: "100%" }} />
+          </label>
+          <label style={{ display: "grid", gap: 4 }}>
+            <span style={muted}>가격 (선택)</span>
+            <input inputMode="numeric" placeholder="예: 29900" value={price} onChange={(e) => setPrice(e.target.value)} style={{ width: "100%" }} />
+          </label>
+          <label style={{ display: "grid", gap: 4 }}>
+            <span style={muted}>플랫폼</span>
+            <select value={platform} onChange={(e) => setPlatform(e.target.value)} style={{ width: "100%" }}>
+              {Object.entries(PLATFORMS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
           </label>
-          <button onClick={generateAll} disabled={loading} style={{ padding: "10px 24px", fontSize: 15 }}>
-            {loading ? "생성 중..." : "콘텐츠 생성"}
-          </button>
+          <button onClick={generateAll} disabled={busy || !product.trim()}>{busy ? "생성 중..." : "콘텐츠 생성"}</button>
+        </div>
+        <div style={{ marginTop: 16, paddingTop: 12, borderTop: "1px solid var(--border)", fontSize: 13 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <button type="button" onClick={() => fileInput.current?.click()} disabled={photos.length >= MAX_PHOTOS}
+              style={{ fontSize: 13, padding: "6px 14px", background: "var(--surface-2)", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
+              제품 사진 추가
+            </button>
+            <input ref={fileInput} type="file" accept="image/*" multiple aria-label="제품 사진 파일"
+              style={{ position: "absolute", width: 0, height: 0, opacity: 0 }} tabIndex={-1}
+              onChange={(e) => { addPhotos(Array.from(e.target.files || [])); e.target.value = ""; }} />
+            <span style={muted}>캐러셀에 AI 이미지 대신 들어갑니다. 최대 {MAX_PHOTOS}장, 가운데를 기준으로 정사각형으로 잘립니다.</span>
+          </div>
+          {photoError && <p role="alert" style={{ margin: "8px 0 0" }}>{photoError}</p>}
+          {photos.length > 0 && (
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 12 }}>
+              {photos.map((p, i) => (
+                <div key={p.id} style={{ display: "grid", gap: 4, justifyItems: "center" }}>
+                  <img src={p.url} alt={`제품 사진 ${i + 1}: ${p.name}`} style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 8 }} />
+                  <button type="button" aria-label={`사진 ${i + 1} 삭제`} onClick={() => removePhoto(p)}
+                    style={{ fontSize: 12, padding: "2px 8px", background: "transparent", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>삭제</button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
-      {hasResult && (
+      {started && (
         <>
-          {/* Section tabs */}
-          <div style={{ display: "flex", gap: 4, marginBottom: 20, borderBottom: "1px solid var(--border)", paddingBottom: 8 }}>
-            {sections.map((s) => (
-              <button key={s.key} onClick={() => setActiveSection(s.key)} style={{
-                background: activeSection === s.key ? "var(--accent)" : "transparent",
-                color: activeSection === s.key ? "#fff" : "var(--text-secondary)",
-                fontSize: 13, padding: "6px 14px", border: "none", borderRadius: 6, cursor: "pointer",
-              }}>
-                {s.label}
-              </button>
+          <p style={{ fontSize: 13, margin: "0 0 16px", ...muted }}>
+            AI가 쓴 문구와 이미지는 실제 제품과 다를 수 있습니다. 게시하기 전에 기능 설명이 사실인지 확인하세요.
+          </p>
+          <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 20, borderBottom: "1px solid var(--border)", paddingBottom: 8 }}>
+            {[["video", "영상 대본"], ["image", "이미지 캐러셀"], ["trend", "트렌드 분석"], ["caption", "캡션/해시태그"]].map(([key, label]) => (
+              <button key={key} onClick={() => setSection(key)} style={{
+                background: section === key ? "var(--accent)" : "transparent",
+                color: section === key ? "#fff" : "var(--text-secondary)",
+                fontSize: 13, padding: "6px 14px", border: "none", borderRadius: 6,
+              }}>{label}{status[key] === "loading" ? " …" : ""}</button>
             ))}
           </div>
 
-          {/* === VIDEO SCRIPTS === */}
-          {activeSection === "video" && videoVariants.length > 0 && (
+          {section === "video" && (
             <>
-              {/* Variant selector */}
-              <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
-                {videoVariants.map((v, i) => (
-                  <button key={i} onClick={() => setSelectedVideo(i)} style={{
-                    padding: "8px 16px", fontSize: 13, borderRadius: 8, cursor: "pointer",
-                    background: selectedVideo === i ? "var(--accent)" : "var(--surface-2)",
-                    color: selectedVideo === i ? "#fff" : "var(--text-secondary)",
-                    border: selectedVideo === i ? "none" : "1px solid var(--border)",
-                  }}>
-                    변형 {v.variant} — {v.video_type?.replace(/_/g, " ")}
-                  </button>
-                ))}
-              </div>
-
-              {curVideo && (
-                <div className="grid grid-2">
-                  {/* Script overview */}
-                  <div className="card">
-                    <h2>스크립트 개요</h2>
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 16 }}>
-                      <div>
-                        <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>총 재생시간</div>
-                        <div style={{ fontSize: 24, fontWeight: 700 }}>{curVideo.script?.total_duration || 30}초</div>
-                      </div>
-                      <div>
-                        <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>페이싱</div>
-                        <div style={{ fontSize: 16, fontWeight: 600 }}>{curVideo.script?.pacing || "빠른"}</div>
-                      </div>
-                    </div>
-                    {/* Hook */}
-                    <div style={{ background: "var(--surface-2)", padding: 12, borderRadius: 8, marginBottom: 16 }}>
-                      <div style={{ fontSize: 11, color: "var(--text-secondary)", marginBottom: 4 }}>🎯 오프닝 훅</div>
-                      <div style={{ fontSize: 15, fontWeight: 600 }}>"{curVideo.script?.hook_text}"</div>
-                    </div>
-                    {/* CTA */}
-                    {curVideo.script?.cta_text && (
-                      <div style={{ background: "var(--accent)", color: "#fff", padding: 12, borderRadius: 8, textAlign: "center", fontWeight: 600 }}>
-                        {curVideo.script.cta_text}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Scene timeline */}
-                  <div className="card">
-                    <h2>장면 타임라인 ({curVideo.script?.scenes?.length || 0}컷)</h2>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                      {curVideo.script?.scenes?.map((s: any, i: number) => {
-                        const totalDur = curVideo.script?.total_duration || 30;
-                        const pct = (s.duration_sec / totalDur) * 100;
-                        return (
-                          <div key={i} style={{ display: "flex", gap: 10, alignItems: "flex-start", fontSize: 13 }}>
-                            <div style={{ width: 28, height: 28, borderRadius: 6, background: "var(--surface-2)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 14, flexShrink: 0 }}>
-                              {sceneIcons[s.type] || "🎬"}
-                            </div>
-                            <div style={{ flex: 1 }}>
-                              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 2 }}>
-                                <strong>{s.type?.replace(/_/g, " ")}</strong>
-                                <span style={{ color: "var(--text-secondary)", fontSize: 11 }}>{s.duration_sec}초</span>
-                              </div>
-                              <div style={{ color: "var(--text-secondary)", fontSize: 11, marginBottom: 4 }}>
-                                {s.text_overlay || s.description}
-                              </div>
-                              {/* Duration bar */}
-                              <div style={{ height: 4, background: "var(--border)", borderRadius: 2 }}>
-                                <div style={{ height: "100%", width: `${pct}%`, background: "var(--accent)", borderRadius: 2 }} />
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
-          {/* === IMAGE CAROUSEL === */}
-          {activeSection === "image" && imageVariants.length > 0 && (
-            <>
-              {/* Variant selector */}
-              <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
-                {imageVariants.map((v, i) => (
-                  <button key={i} onClick={() => setSelectedImage(i)} style={{
-                    padding: "8px 16px", fontSize: 13, borderRadius: 8, cursor: "pointer",
-                    background: selectedImage === i ? "var(--accent)" : "var(--surface-2)",
-                    color: selectedImage === i ? "#fff" : "var(--text-secondary)",
-                    border: selectedImage === i ? "none" : "1px solid var(--border)",
-                  }}>
-                    변형 {v.variant} — {v.template_name}
-                  </button>
-                ))}
-              </div>
-
-              {curImage && (
+              <Progress status={status.video} done={videos.length} />
+              <Notice status={video ? "done" : status.video} loading="첫 대본을 쓰고 있습니다. 보통 1분 안에 나옵니다." error="대본을 만들지 못했습니다. 다시 생성해 주세요." />
+              {video && (
                 <>
-                  {/* Slide preview */}
-                  <div className="card" style={{ marginBottom: 16 }}>
-                    <h2>슬라이드 구성 ({curImage.slide_count}장)</h2>
-                    <div style={{ display: "grid", gridTemplateColumns: `repeat(${Math.min(curImage.slide_count || 5, 5)}, 1fr)`, gap: 12 }}>
-                      {curImage.slides?.map((s: any) => (
-                        <div key={s.slide_number} style={{
-                          background: "linear-gradient(135deg, var(--surface-2), var(--border))",
-                          borderRadius: 8, aspectRatio: "1/1", display: "flex", flexDirection: "column",
-                          alignItems: "center", justifyContent: "center", padding: 12, textAlign: "center",
-                          position: "relative",
-                        }}>
-                          <div style={{ position: "absolute", top: 8, left: 8, fontSize: 10, color: "var(--text-secondary)", background: "var(--surface)", padding: "2px 6px", borderRadius: 4 }}>
-                            #{s.slide_number}
-                          </div>
-                          <div style={{ fontSize: 20, marginBottom: 6 }}>
-                            {s.slide_type === "cover" ? "🖼️" : s.slide_type === "product" ? "📦" : s.slide_type === "benefit" ? "✨" : s.slide_type === "review" ? "⭐" : s.slide_type === "cta" ? "🔥" : s.slide_type === "spec" ? "📊" : "📄"}
-                          </div>
-                          <div style={{ fontSize: 11, fontWeight: 600, marginBottom: 4 }}>
-                            {s.slide_type?.replace(/_/g, " ")}
-                          </div>
-                          <div style={{ fontSize: 10, color: "var(--text-secondary)", lineHeight: 1.4 }}>
-                            {(s.text_overlay || "").slice(0, 40)}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
+                    <VariantTabs labels={videos.map((v: any) => `${v.variant} · ${VIDEO_TYPES[v.video_type] || v.video_type}`)} selected={videoIdx} onSelect={setVideoIdx} />
+                    <SourceBadge source={video.source} />
                   </div>
-
-                  {/* Slide details table */}
                   <div className="card">
-                    <h2>슬라이드 상세</h2>
-                    <table>
-                      <thead>
-                        <tr>
-                          <th style={{ width: 50 }}>#</th>
-                          <th>유형</th>
-                          <th>텍스트 오버레이</th>
-                          <th style={{ width: 80 }}>레이아웃</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {curImage.slides?.map((s: any) => (
-                          <tr key={s.slide_number}>
-                            <td><strong>{s.slide_number}</strong></td>
-                            <td>{s.slide_type?.replace(/_/g, " ")}</td>
-                            <td style={{ fontSize: 12 }}>{s.text_overlay || "-"}</td>
-                            <td style={{ fontSize: 11 }}>{s.layout || "center"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                      <h2 style={{ margin: 0 }}>{video.script.total_duration}초 · {video.script.scenes.length}컷</h2>
+                      <CopyButton text={video.script.scenes.map((s: any, i: number) =>
+                        `[${i + 1}컷 ${s.duration_sec}초]\n화면: ${s.description}\n자막: ${s.text_overlay}\n내레이션: ${s.narration || "-"}`).join("\n\n")} />
+                    </div>
+                    <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>
+                      {video.script.scenes.map((s: any, i: number) => (
+                        <li key={i} style={{ display: "grid", gridTemplateColumns: "48px 1fr", gap: 12, padding: "14px 0", borderTop: "1px solid var(--border)" }}>
+                          <div style={{ fontSize: 13, ...muted }}>{i + 1}컷<br />{s.duration_sec}초</div>
+                          <div style={{ display: "grid", gap: 4, fontSize: 14, lineHeight: 1.6 }}>
+                            <strong style={{ fontSize: 16 }}>{s.text_overlay}</strong>
+                            {s.narration && <span>{s.narration}</span>}
+                            <span style={{ fontSize: 13, ...muted }}>화면: {s.description}</span>
+                          </div>
+                        </li>
+                      ))}
+                    </ol>
                   </div>
                 </>
               )}
             </>
           )}
 
-          {/* === TREND ANALYSIS === */}
-          {activeSection === "trend" && analysisResult && (
-            <div className="grid grid-2">
-              <div className="card">
-                <h2>영상 트렌드</h2>
-                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                  {[
-                    { label: "최적 영상 길이", value: `${analysisResult.video_pattern?.optimal_duration?.[0]}-${analysisResult.video_pattern?.optimal_duration?.[1]}초` },
-                    { label: "훅 유형", value: analysisResult.video_pattern?.top_hook_type },
-                    { label: "훅 텍스트 비율", value: `${((analysisResult.video_pattern?.hook_text_rate || 0) * 100).toFixed(0)}%` },
-                    { label: "CTA 포함 비율", value: `${((analysisResult.video_pattern?.cta_rate || 0) * 100).toFixed(0)}%` },
-                    { label: "페이싱", value: analysisResult.video_pattern?.pacing },
-                    { label: "트렌디 음악 사용", value: `${((analysisResult.video_pattern?.trending_music_rate || 0) * 100).toFixed(0)}%` },
-                  ].map((item) => (
-                    <div key={item.label} style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
-                      <span style={{ color: "var(--text-secondary)" }}>{item.label}</span>
-                      <strong>{item.value}</strong>
+          {section === "image" && (
+            <>
+              <Progress status={status.image} done={carousels.length} />
+              <Notice status={carousel ? "done" : status.image} loading="첫 캐러셀을 쓰고 있습니다. 첫 대본이 끝난 뒤 1분쯤 걸립니다." error="캐러셀을 만들지 못했습니다. 다시 생성해 주세요." />
+              {carousel && (
+                <>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
+                    <VariantTabs labels={carousels.map((v: any) => `${v.variant} · ${v.template_name}`)} selected={imageIdx} onSelect={setImageIdx} />
+                    <SourceBadge source={carousel.source} />
+                  </div>
+                  {Object.values(images).some((i) => i.status === "loading") && (
+                    <p role="status" style={{ fontSize: 13, margin: "0 0 12px", ...muted }}>
+                      AI 이미지 {Object.values(images).filter((i) => i.status !== "loading").length}/{Object.keys(images).length}장 완료. 무료 한도 때문에 장당 약 50초 걸립니다.
+                    </p>
+                  )}
+                  {imageJobs.length > 0 && Object.keys(images).length === 0 && (
+                    <div style={{ marginBottom: 12 }}>
+                      <button onClick={() => renderImages(imageJobs, runName.current)} style={{ fontSize: 13, padding: "6px 14px" }}>AI 이미지도 만들기</button>
                     </div>
-                  ))}
-                </div>
-              </div>
+                  )}
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 16 }}>
+                    {carousel.slides.map((s: any, i: number) => {
+                      const key = `${imageIdx}-${s.slide_number}`;
+                      const chosen = choices[key] === "ai" ? undefined : photos.find((p) => p.id === choices[key]) || photos[i % photos.length];
+                      return (
+                        <Slide key={key} slide={s} photos={photos} choice={chosen?.id || "ai"}
+                          image={chosen ? { status: "done", url: chosen.url } : images[s.image_role]}
+                          onChoose={(value) => setChoices((prev) => ({ ...prev, [key]: value }))} />
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </>
+          )}
 
-              <div className="card">
-                <h2>참여율 & 최적 시간</h2>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 16 }}>
-                  <div>
-                    <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>평균 참여율</div>
-                    <div style={{ fontSize: 28, fontWeight: 700, color: "var(--green)" }}>
-                      {((analysisResult.engagement?.avg_engagement_rate || 0) * 100).toFixed(1)}%
+          {section === "trend" && (
+            <>
+              <Notice status={status.trend} loading="유튜브 검색 결과를 수집하고 있습니다." error="유튜브 트렌드를 수집하지 못했습니다. 대본은 트렌드 참고 없이 만들어집니다." />
+              {trends && (
+                <div style={{ display: "grid", gap: 16 }}>
+                  <p style={{ fontSize: 13, margin: 0, ...muted }}>
+                    {trends.source} &quot;{trends.keyword}&quot; 상위 {trends.sample_size}개 기준 · {new Date(trends.collected_at).toLocaleString("ko-KR")} 수집
+                  </p>
+                  <div className="grid grid-2">
+                    <div className="card">
+                      <h2>조회수 중앙값</h2>
+                      {[[`쇼츠 ${trends.shorts_count}개`, trends.shorts_median_views], [`일반 영상 ${trends.long_count}개`, trends.long_median_views]].map(([label, views]) => (
+                        <div key={label} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", fontSize: 14, marginBottom: 8 }}>
+                          <span style={muted}>{label}</span>
+                          <strong style={{ fontSize: 22 }}>{Number(views).toLocaleString()}회</strong>
+                        </div>
+                      ))}
+                      <div style={{ fontSize: 13, ...muted }}>평균 제목 길이 {trends.avg_title_length}자</div>
+                    </div>
+                    <div className="card">
+                      <h2>제목 훅 유형</h2>
+                      <table>
+                        <thead><tr><th>유형</th><th>비율</th><th>조회수 중앙값</th></tr></thead>
+                        <tbody>
+                          {trends.hook_types.map((h: any) => (
+                            <tr key={h.type}><td>{h.type}</td><td>{Math.round(h.share * 100)}% ({h.count}개)</td><td>{h.median_views.toLocaleString()}회</td></tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
                   </div>
-                  <div>
-                    <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>평균 조회수</div>
-                    <div style={{ fontSize: 28, fontWeight: 700 }}>
-                      {(analysisResult.engagement?.avg_views || 0).toLocaleString()}
-                    </div>
+                  <div className="card">
+                    <h2>조회수 상위 영상</h2>
+                    <table>
+                      <thead><tr><th>제목</th><th>형식</th><th>조회수</th><th>게시</th></tr></thead>
+                      <tbody>
+                        {trends.top_videos.map((v: any) => (
+                          <tr key={v.url}>
+                            <td><a href={v.url} target="_blank" rel="noopener noreferrer">{v.title}</a></td>
+                            <td style={{ whiteSpace: "nowrap" }}>{v.is_short ? "쇼츠" : "일반"}</td>
+                            <td style={{ whiteSpace: "nowrap" }}>{v.views.toLocaleString()}회</td>
+                            <td style={{ whiteSpace: "nowrap" }}>{v.published || "-"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
-                </div>
-                <div style={{ marginBottom: 12 }}>
-                  <div style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 6 }}>최적 게시 시간</div>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    {analysisResult.engagement?.best_post_times?.map((t: string, i: number) => (
-                      <span key={i} className="badge badge-green">{t}</span>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 6 }}>최적 게시 요일</div>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    {analysisResult.engagement?.best_post_days?.map((d: string, i: number) => (
-                      <span key={i} className="badge badge-yellow">{d}</span>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Image pattern */}
-              <div className="card">
-                <h2>이미지 트렌드</h2>
-                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                  {[
-                    { label: "평균 이미지 수", value: `${analysisResult.image_pattern?.avg_image_count}장` },
-                    { label: "텍스트 오버레이 비율", value: `${((analysisResult.image_pattern?.text_overlay_rate || 0) * 100).toFixed(0)}%` },
-                    { label: "인기 색상 톤", value: analysisResult.image_pattern?.top_color_tone },
-                    { label: "캐러셀 최적 장수", value: `${analysisResult.image_pattern?.carousel_optimal_count}장` },
-                  ].map((item) => (
-                    <div key={item.label} style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
-                      <span style={{ color: "var(--text-secondary)" }}>{item.label}</span>
-                      <strong>{item.value}</strong>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Platform tips */}
-              {analysisResult.platform_tips && (
-                <div className="card">
-                  <h2>플랫폼 팁 — {platformLabel[platform] || platform}</h2>
-                  <div style={{ fontSize: 13, display: "flex", flexDirection: "column", gap: 8 }}>
-                    {Object.entries(analysisResult.platform_tips).map(([key, val]) => (
-                      <div key={key} style={{ display: "flex", gap: 8 }}>
-                        <span style={{ color: "var(--accent)" }}>💡</span>
-                        <span>{String(val)}</span>
-                      </div>
+                  <div className="card">
+                    <h2>{PLATFORMS[platform]} 일반 가이드</h2>
+                    <p style={{ fontSize: 12, ...muted }}>수집한 데이터가 아닌 일반적인 권장값입니다.</p>
+                    {Object.entries(trends.platform_tips).map(([k, v]) => (
+                      <div key={k} style={{ fontSize: 13, marginBottom: 6 }}><span style={muted}>{TIP_LABELS[k] || k}</span> {String(v)}</div>
                     ))}
                   </div>
                 </div>
               )}
-            </div>
+            </>
           )}
 
-          {/* === CAPTION / HASHTAGS === */}
-          {activeSection === "caption" && (
-            <div className="grid grid-2">
-              {/* Captions from image variants */}
-              <div className="card">
-                <h2>게시물 캡션</h2>
-                <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                  {imageVariants.map((v, i) => (
-                    <div key={i}>
-                      <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6, color: "var(--accent)" }}>
-                        변형 {v.variant} 캡션
-                      </div>
-                      <div style={{ background: "var(--surface-2)", padding: 12, borderRadius: 8, fontSize: 13, lineHeight: 1.6, whiteSpace: "pre-wrap" }}>
-                        {v.caption?.caption || "캡션이 생성되지 않았습니다."}
-                      </div>
-                    </div>
-                  ))}
+          {section === "caption" && (
+            <div style={{ display: "grid", gap: 16 }}>
+              {captions.length === 0 && <Notice status={busy ? "loading" : "error"} loading="캡션을 쓰고 있습니다." error="캡션을 만들지 못했습니다. 다시 생성해 주세요." />}
+              {trends && (trends.title_hashtags.length > 0 || trends.related_keywords.length > 0) && (
+                <div className="card" style={{ fontSize: 13, lineHeight: 1.8 }}>
+                  {trends.title_hashtags.length > 0 && <div><span style={muted}>상위 영상이 쓴 해시태그</span> {trends.title_hashtags.map((t: string) => `#${t}`).join(" ")}</div>}
+                  {trends.related_keywords.length > 0 && <div><span style={muted}>네이버 연관 검색어</span> {trends.related_keywords.join(", ")}</div>}
                 </div>
-              </div>
-
-              {/* Hashtags */}
-              <div>
-                <div className="card" style={{ marginBottom: 16 }}>
-                  <h2>추천 해시태그</h2>
-                  {analysisResult?.caption_pattern?.top_hashtags?.length > 0 ? (
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                      {analysisResult.caption_pattern.top_hashtags.map((tag: string, i: number) => (
-                        <span key={i} style={{
-                          padding: "5px 12px", background: "var(--surface-2)", borderRadius: 16,
-                          fontSize: 12, border: "1px solid var(--border)", cursor: "pointer",
-                        }}>
-                          #{tag}
-                        </span>
-                      ))}
+              )}
+              <div className="grid grid-2">
+                {captions.map((c) => (
+                  <div key={c.label} className="card">
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                      <strong style={{ fontSize: 13 }}>{c.label}</strong>
+                      <CopyButton text={c.text} />
                     </div>
-                  ) : (
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                      {product.split(" ").filter(Boolean).map((kw, i) => (
-                        <span key={i} style={{ padding: "5px 12px", background: "var(--surface-2)", borderRadius: 16, fontSize: 12, border: "1px solid var(--border)" }}>
-                          #{kw}
-                        </span>
-                      ))}
-                      {["추천", "인기", "리뷰", "일상", "꿀팁"].map((tag, i) => (
-                        <span key={`extra-${i}`} style={{ padding: "5px 12px", background: "var(--surface-2)", borderRadius: 16, fontSize: 12, border: "1px solid var(--border)" }}>
-                          #{tag}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="card">
-                  <h2>캡션 작성 가이드</h2>
-                  <div style={{ fontSize: 12, display: "flex", flexDirection: "column", gap: 8 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between" }}>
-                      <span style={{ color: "var(--text-secondary)" }}>최적 캡션 길이</span>
-                      <strong>{analysisResult?.caption_pattern?.avg_length || 150}자</strong>
-                    </div>
-                    <div style={{ display: "flex", justifyContent: "space-between" }}>
-                      <span style={{ color: "var(--text-secondary)" }}>해시태그 수</span>
-                      <strong>{analysisResult?.caption_pattern?.avg_hashtags || 15}개</strong>
-                    </div>
-                    <div style={{ display: "flex", justifyContent: "space-between" }}>
-                      <span style={{ color: "var(--text-secondary)" }}>이모지 사용</span>
-                      <span className={`badge ${(analysisResult?.caption_pattern?.emoji_rate || 0) > 0.5 ? "badge-green" : "badge-yellow"}`}>
-                        {((analysisResult?.caption_pattern?.emoji_rate || 0) * 100).toFixed(0)}%
-                      </span>
-                    </div>
-                    <div style={{ display: "flex", justifyContent: "space-between" }}>
-                      <span style={{ color: "var(--text-secondary)" }}>추천 톤</span>
-                      <strong>{analysisResult?.caption_pattern?.top_tone || "캐주얼"}</strong>
-                    </div>
+                    <div style={{ fontSize: 14, lineHeight: 1.7, whiteSpace: "pre-wrap" }}>{c.text}</div>
                   </div>
-                </div>
+                ))}
               </div>
             </div>
           )}

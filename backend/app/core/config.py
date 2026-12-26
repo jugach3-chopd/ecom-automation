@@ -25,6 +25,13 @@ class Settings(BaseSettings):
 
     # API Keys
     anthropic_api_key: str = ""
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-flash-latest"
+    openai_api_key: str = ""
+    openai_text_model: str = "gpt-4o-mini"
+    youtube_api_key: str = ""
+    hf_api_token: str = ""
+    stability_api_key: str = ""
     naver_api_client_id: str = ""
     naver_api_client_secret: str = ""
 
