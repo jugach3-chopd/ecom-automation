@@ -49,13 +49,21 @@ async def analyze_top30(data: dict):
 @router.post("/thumbnail/generate")
 async def generate_thumbnails(data: dict):
     """Generate thumbnail variants for A/B testing."""
+    competitor = data.get("competitor")
+    badge = data.get("badge_text", "")
+    text_overlay = data.get("text_overlay", "")
+    if competitor and competitor.get("weaknesses"):
+        if not badge:
+            badge = "경쟁사 대비 UP"
+        if not text_overlay:
+            text_overlay = competitor["weaknesses"][0].replace("X ", "").split("—")[0].strip() if competitor["weaknesses"] else ""
     spec = ThumbnailSpec(
         product_name=data["product_name"],
         keywords=data.get("keywords", []),
         style=ThumbnailStyle(data.get("style", "clean_white")),
         platform=data.get("platform", "smartstore"),
-        text_overlay=data.get("text_overlay", ""),
-        badge_text=data.get("badge_text", ""),
+        text_overlay=text_overlay,
+        badge_text=badge,
         category_type=data.get("category_type", ""),
     )
     analysis = data.get("analysis_patterns", {})
@@ -88,11 +96,18 @@ async def generate_detail_page(data: dict):
 @router.post("/copy/generate")
 async def generate_copy(data: dict):
     """Generate product copy (returns prompt for Claude API call)."""
+    competitor = data.get("competitor")
+    extra_keywords = list(data.get("keywords", []))
+    if competitor and competitor.get("weaknesses"):
+        for w in competitor["weaknesses"][:3]:
+            clean = w.replace("X ", "").replace("✗ ", "").split("—")[0].strip()
+            if clean and clean not in extra_keywords:
+                extra_keywords.append(clean)
     req = CopyRequest(
         product_name=data["product_name"],
         category=data.get("category", ""),
         platform=data.get("platform", "smartstore"),
-        keywords=data.get("keywords", []),
+        keywords=extra_keywords,
         target_audience=data.get("target_audience", ""),
         tone=data.get("tone", "professional"),
         language=data.get("language", "ko"),

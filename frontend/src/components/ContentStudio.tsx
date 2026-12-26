@@ -152,6 +152,14 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     if (!product.trim()) return;
     setLoading(true);
     const keywords = product.split(" ");
+    const weaknesses = competitorData?.analysis?.weaknesses || [];
+    const competitorInfo = competitorData ? {
+      competitor_name: competitorData.product?.product_name || "",
+      competitor_price: competitorData.product?.price || 0,
+      competitor_score: competitorData.analysis?.score || 0,
+      weaknesses,
+      strengths: competitorData.analysis?.strengths || [],
+    } : null;
 
     const [analysisRes, thumbRes, detailRes, copyRes] = await Promise.allSettled([
       fetch("/api/v1/content/analyze", {
@@ -162,7 +170,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
       fetch("/api/v1/content/thumbnail/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ product_name: product, keywords, style: "clean_white", platform }),
+        body: JSON.stringify({ product_name: product, keywords, style: "clean_white", platform, competitor: competitorInfo }),
       }).then((r) => r.json()),
       fetch("/api/v1/content/detail-page/generate", {
         method: "POST",
@@ -175,15 +183,16 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
           original_price: 39900,
           keywords,
           specs: {},
-          usps: [],
+          usps: weaknesses.map((w: string) => w.replace(/^[X✗]\s*/, "").replace(/\s*—.*$/, "")),
           reviews: [],
           images: uploadedImages.map((img) => img.url),
+          competitor: competitorInfo,
         }),
       }).then((r) => r.json()),
       fetch("/api/v1/content/copy/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ product_name: product, keywords, platform, tone: "professional", category }),
+        body: JSON.stringify({ product_name: product, keywords, platform, tone: "professional", category, competitor: competitorInfo }),
       }).then((r) => r.json()),
     ]);
 
@@ -445,8 +454,31 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                 </div>
               )}
 
-              <div style={{ marginTop: 12, padding: 10, background: "linear-gradient(135deg, rgba(99,102,241,0.1), rgba(168,85,247,0.1))", borderRadius: 8, fontSize: 12, color: "var(--text-secondary)" }}>
-                💡 위 약점을 보완하여 경쟁사보다 더 나은 콘텐츠를 생성합니다. 제품명을 확인 후 <strong>"콘텐츠 생성"</strong> 버튼을 클릭하세요.
+              <div style={{ marginTop: 16, display: "flex", gap: 12, alignItems: "center" }}>
+                <button
+                  onClick={() => {
+                    if (competitorData?.product?.product_name) {
+                      setProduct(competitorData.product.product_name);
+                    }
+                    if (competitorData?.product?.category) {
+                      setCategory(competitorData.product.category);
+                    }
+                    setTimeout(() => generateAll(), 100);
+                  }}
+                  disabled={loading}
+                  style={{
+                    flex: 1, padding: "14px 24px", fontSize: 15, fontWeight: 700,
+                    background: "linear-gradient(135deg, #f97316, #ef4444)",
+                    color: "#fff", border: "none", borderRadius: 10, cursor: "pointer",
+                    boxShadow: "0 4px 16px rgba(249,115,22,0.35)",
+                    transition: "all 0.2s ease",
+                  }}
+                >
+                  {loading ? "⏳ 생성 중..." : "🚀 경쟁사보다 낫게 자동 생성"}
+                </button>
+              </div>
+              <div style={{ marginTop: 8, padding: 10, background: "linear-gradient(135deg, rgba(99,102,241,0.1), rgba(168,85,247,0.1))", borderRadius: 8, fontSize: 12, color: "var(--text-secondary)" }}>
+                💡 경쟁사의 약점을 분석하여 더 나은 썸네일, 상세페이지, 판매 카피를 한번에 자동 생성합니다.
               </div>
             </div>
           )}
