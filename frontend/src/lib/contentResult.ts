@@ -19,7 +19,7 @@ export function restoreFile(entry: any, images: ImageEntry[]): Record<string, Ui
 
 const parseCopy = (raw: any) => {
   const items = (section: any, fields: string[]) =>
-    ({ items: list(section?.items).slice(0, 20).map((item) => Object.fromEntries(fields.map((f) => [f, str(item?.[f])]))) });
+    ({ items: list(section?.items).slice(0, 30).map((item) => Object.fromEntries(fields.map((f) => [f, str(item?.[f])]))) });
   const page = raw?.page;
   return {
     title: str(raw?.title), sub_title: str(raw?.sub_title), description: str(raw?.description),
@@ -30,6 +30,7 @@ const parseCopy = (raw: any) => {
       usp_3: items(page?.usp_3, ["title", "desc"]), scenario: items(page?.scenario, ["text"]),
       qa: items(page?.qa, ["question", "answer"]), certification: items(page?.certification, ["text", "number"]),
       review_highlight: items(page?.review_highlight, ["text", "reviewer", "stars"]), bundle: items(page?.bundle, ["name", "qty"]),
+      ...(page?.spec && { spec: items(page.spec, ["name", "value"]) }),
       comparison: { ...items(page?.comparison, ["feature", "ours", "theirs"]), label: str(page?.comparison?.label) }, cta: { headline: str(page?.cta?.headline) },
       ...(Array.isArray(page?.order) && { order: page.order.slice(0, 20).map(str) }),
     },

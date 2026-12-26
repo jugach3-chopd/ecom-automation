@@ -18,7 +18,7 @@ export const tidyPage = (page: any) => {
     ({ items: (section?.items || []).filter((item: any) => fields.every((f) => item[f]?.trim())) });
   return {
     ...page, usp_3: keep(page.usp_3, ["title"]), scenario: keep(page.scenario, ["text"]), qa: keep(page.qa, ["question", "answer"]),
-    certification: keep(page.certification, ["text"]), review_highlight: keep(page.review_highlight, ["text"]), bundle: keep(page.bundle, ["name"]),
+    spec: keep(page.spec, ["name", "value"]), certification: keep(page.certification, ["text"]), review_highlight: keep(page.review_highlight, ["text"]), bundle: keep(page.bundle, ["name"]),
     comparison: { ...page.comparison, ...keep(page.comparison, ["feature", "ours", "theirs"]) },
   };
 };
@@ -85,6 +85,7 @@ const SECTIONS: Record<string, { title: string; item: string; max: number; blank
   usp_3: { title: "핵심 장점", item: "장점", max: 6, blank: { title: "", desc: "" } },
   scenario: { title: "이런 분께 추천합니다", item: "추천", max: 8, blank: { text: "" } },
   qa: { title: "자주 묻는 질문", item: "질문", max: 10, blank: { question: "", answer: "" } },
+  spec: { title: "상품 정보", item: "정보", max: 30, blank: { name: "", value: "" }, hint: "위쪽 입력칸의 상품 정보도 함께 바뀝니다. 판매 카피의 상세 설명에 적힌 내용은 따로 고쳐 주세요." },
   certification: { title: "인증", item: "인증", max: 6, blank: { text: "", number: "" }, hint: "실제로 받은 인증만 쓰세요. 인증번호를 함께 쓰면 구매자가 확인할 수 있습니다." },
   review_highlight: { title: "구매자 리뷰", item: "리뷰", max: 6, blank: { text: "", reviewer: "", stars: "" }, hint: "실제 구매자가 남긴 리뷰만 옮겨 쓰세요. 지어낸 리뷰는 허위 광고가 됩니다." },
   bundle: { title: "구성품", item: "구성품", max: 10, blank: { name: "", qty: "" } },
@@ -189,6 +190,12 @@ export function PageEditor({ page, onChange, reset, sections, labels }: {
           <EditField label="답변" rows={2} value={q.answer} onChange={(answer) => change({ answer })} />
         </div>
       ))}
+      {itemGroup("spec", (s, change, focus, label) => (
+        <div style={{ display: "grid", gridTemplateColumns: "2fr 3fr", gap: 8 }}>
+          <EditField label={`${label} 항목`} autoFocus={focus} value={s.name} onChange={(name) => change({ name })} />
+          <EditField label="내용" value={s.value} onChange={(value) => change({ value })} />
+        </div>
+      ))}
       {itemGroup("certification", (c, change, focus, label) => (
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
           <EditField label={label} autoFocus={focus} value={c.text} onChange={(text) => change({ text })} />
@@ -228,7 +235,7 @@ export function PageEditor({ page, onChange, reset, sections, labels }: {
       )}
       {group("맨 아래 문구", <EditField label="구매 유도 문구" value={page.cta.headline} onChange={(headline) => set("cta", { headline })} />)}
       <p style={{ fontSize: 12, margin: 0, color: "var(--text-secondary)" }}>
-        빈 항목은 상세페이지에 나오지 않습니다. 질문은 답변까지, 비교는 세 칸을 모두 써야 나옵니다.
+        빈 항목은 상세페이지에 나오지 않습니다. 질문은 답변까지, 상품 정보와 비교는 칸을 모두 써야 나옵니다.
       </p>
       {reset}
     </div>

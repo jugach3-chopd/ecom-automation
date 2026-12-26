@@ -37,7 +37,7 @@ class DetailPageRequest:
 SELLER_SECTIONS = ("spec", "certification", "review_highlight", "comparison", "bundle")
 
 # The same limits are in ContentEditors.tsx.
-MAX_ITEMS = {"usp_3": 6, "scenario": 8, "qa": 10, "certification": 6, "review_highlight": 6, "bundle": 10, "comparison": 8}
+MAX_ITEMS = {"usp_3": 6, "scenario": 8, "qa": 10, "certification": 6, "review_highlight": 6, "bundle": 10, "comparison": 8, "spec": 30}
 
 HERO_GRADIENTS = {
     "electronics": "linear-gradient(135deg, #0f0c29, #302b63, #24243e)",
@@ -130,8 +130,10 @@ def _render_sections(req: DetailPageRequest, copy: dict[str, dict]) -> dict[str,
         )
         out["usp_3"] = f'<section class="usp"><div class="usp-grid" style="grid-template-columns:repeat({columns},1fr);">{items}</div></section>'
 
-    if req.specs:
-        rows = "".join(f"<tr><th>{escape(str(k))}</th><td>{escape(str(v))}</td></tr>" for k, v in req.specs.items())
+    # An edited table replaces the specs of the request, even when every row was removed.
+    specs = [(s["name"], s["value"]) for s in copy["spec"]["items"][:MAX_ITEMS["spec"]]] if "spec" in copy else list(req.specs.items())
+    if specs:
+        rows = "".join(f"<tr><th>{escape(str(k))}</th><td>{escape(str(v))}</td></tr>" for k, v in specs)
         out["spec"] = f'<section class="spec"><h2>상품 정보</h2><table class="spec-table">{rows}</table></section>'
 
     scenarios = req.scenarios or copy.get("scenario", {}).get("items", [])

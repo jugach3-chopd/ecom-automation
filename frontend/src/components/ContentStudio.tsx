@@ -48,6 +48,17 @@ async function inlineImages(html: string): Promise<string> {
   return html;
 }
 
+/** Results saved before the product details became editable have them only in `info`. */
+const withSpec = (entry: any) => {
+  const items = Object.entries(entry.info.specs).map(([name, value]) => ({ name, value }));
+  const fill = (copy: any) => (copy.page.spec ? copy : { ...copy, page: { ...copy.page, spec: { items } } });
+  return {
+    ...entry,
+    copyResult: { ...entry.copyResult, copy: fill(entry.copyResult.copy) },
+    ...(entry.original && { original: { ...entry.original, copy: fill(entry.original.copy) } }),
+  };
+};
+
 const originalOf = (entry: any) => ({ copy: entry.copyResult.copy, texts: entry.thumbnailVariants?.map((v: any) => v.text) });
 
 const imageOf = (v: any): string | undefined => v.photo || v.generated_image?.url;
@@ -267,7 +278,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     setImportNote("");
     try {
       const { lost, inputs: saved, ...result } = await readContentExport(file);
-      const entry = { ...newEntry(saved), ...result };
+      const entry = withSpec({ ...newEntry(saved), ...result });
       latestRef.current.set(entry.id, entry);
       await save(RESULT_KEY + entry.id, entry).catch(() => setSaveFailed(true));
       setSavedHistory((prev) => [entry, ...prev]);
@@ -324,7 +335,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     let cancelled = false;
     Promise.all([loadAll<any>(RESULT_KEY), load<any>(CURRENT_KEY)]).then(([rows, current]) => {
       if (cancelled) return;
-      const entries = rows.map((row) => row.value).sort((a, b) => b.id - a.id);
+      const entries = rows.map((row) => withSpec(row.value)).sort((a, b) => b.id - a.id);
       entries.forEach((e) => latestRef.current.set(e.id, e));
       setSavedHistory(entries);
       if (current) {
@@ -452,7 +463,15 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     const entry = latestRef.current.get(shownId);
     if (!entry) return;
     const { copyResult: old } = entry;
+    let { inputs: saved } = entry;
+    if (changes.page && changes.page.spec !== old.copy.page.spec) {
+      // The next generation reads the form, so it must know the corrected details too.
+      const text = tidyPage(changes.page).spec.items.map((s: any) => `${s.name.trim()}: ${s.value.trim()}`).join("\n");
+      saved = { ...saved, specs: text };
+      if (product.trim() === entry.product) setSpecs(text);
+    }
     patch(shownId, {
+      inputs: saved,
       copyResult: { ...old, copy: { ...old.copy, ...changes } },
       original: entry.original || originalOf(entry),
       ...(changes.page && { detailStale: true }),
@@ -536,7 +555,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
       const isDemo = competitorData?.product?.is_demo;
       const copy = await post("/copy/generate", { ...info, improve: isDemo ? [] : competitorData?.analysis?.weaknesses || [] });
       if (before?.product === productName) Object.assign(copy.copy.page, sellerSections(before.copyResult.copy.page));
-      entry = { ...entry, copyResult: copy };
+      entry = withSpec({ ...entry, copyResult: copy });
       latestRef.current.set(entry.id, entry);
       setSavedHistory((prev) => [entry, ...prev]);
       save(RESULT_KEY + entry.id, entry).catch(() => setSaveFailed(true));
@@ -1074,7 +1093,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                 {missingSections.length > 0 && (
                   <div style={{ marginTop: 12, fontSize: 12, lineHeight: 1.6, color: "var(--text-secondary)" }}>
                     넣지 않은 섹션: {missingSections.map((s) => sectionLabels[s] || s).join(", ")}.
-                    지어내면 허위 광고가 되므로 비워 두었습니다. 인증, 리뷰, 구성품, 경쟁 비교는 &quot;문구 수정&quot;에서, 상품 정보는 위 입력칸에서 실제 내용으로 넣을 수 있습니다.
+                    지어내면 허위 광고가 되므로 비워 두었습니다. &quot;문구 수정&quot;에서 실제 내용으로 넣을 수 있습니다.
                   </div>
                 )}
               </div>
