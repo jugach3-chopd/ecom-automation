@@ -2,6 +2,11 @@
 
 import { useState, useEffect, useRef } from "react";
 import DemoNotice from "@/components/DemoNotice";
+import { load, loadAll, remove, save } from "@/lib/browserStore";
+
+// Change the version when the saved shape changes, so old data is not restored into new code.
+const RESULT_KEY = "content-result-v1:";
+const CURRENT_KEY = "content-current-v1";
 
 async function post(path: string, body: unknown) {
   const res = await fetch(`/api/v1/content${path}`, {
@@ -42,10 +47,6 @@ interface ContentStudioProps {
 
 export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   const [product, setProduct] = useState("");
-
-  useEffect(() => {
-    if (sharedKeyword) setProduct(sharedKeyword);
-  }, [sharedKeyword]);
   const [category, setCategory] = useState("auto");
   const [usps, setUsps] = useState("");
   const [price, setPrice] = useState("");
@@ -56,6 +57,12 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   // Which history entry is on screen; results that arrive later for another one must not replace it.
   const shownRef = useRef(0);
   const [shownName, setShownName] = useState("");
+  const [shownId, setShownId] = useState(0);
+  const [restored, setRestored] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const keywordRef = useRef<string | undefined>(undefined);
+  const runningRef = useRef(new Set<number>());
+  const deletedRef = useRef(new Set<number>());
   const [platform, setPlatform] = useState("smartstore");
   const [loading, setLoading] = useState(false);
   const [activeSection, setActiveSection] = useState("thumbnail");
@@ -119,6 +126,8 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   };
 
   const show = (entry: any) => {
+    shownRef.current = entry.id;
+    setShownId(entry.id);
     setShownName(entry.product);
     setThumbnailVariants(entry.thumbnailVariants || []);
     setDetailHtml(entry.detailHtml || "");
@@ -127,14 +136,81 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     setCopyResult(entry.copyResult || null);
   };
 
+  const inputs = { product, category, platform, usps, price, originalPrice, specs, uploadedImages };
+
+  const fillInputs = (saved: typeof inputs) => {
+    setProduct(saved.product);
+    setCategory(saved.category);
+    setPlatform(saved.platform);
+    setUsps(saved.usps);
+    setPrice(saved.price);
+    setOriginalPrice(saved.originalPrice);
+    setSpecs(saved.specs);
+    setUploadedImages(saved.uploadedImages);
+  };
+
   const loadFromHistory = (entry: any) => {
-    shownRef.current = entry.id;
-    setProduct(entry.product);
-    setCategory(entry.category);
-    setPlatform(entry.platform);
+    fillInputs(entry.inputs);
     show(entry);
     setActiveSection("thumbnail");
+    finish(entry).catch(() => setError("남은 콘텐츠를 만들지 못했습니다. 잠시 뒤 히스토리에서 다시 여세요."));
   };
+
+  const deleteFromHistory = (entry: any) => {
+    if (!confirm(`"${entry.product}" 결과를 삭제할까요? 되돌릴 수 없습니다.`)) return;
+    deletedRef.current.add(entry.id);
+    setSavedHistory((prev) => prev.filter((h) => h.id !== entry.id));
+    remove(RESULT_KEY + entry.id).catch(() => setSaveFailed(true));
+    if (shownRef.current === entry.id) show({ id: 0, product: "" });
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([loadAll<any>(RESULT_KEY), load<any>(CURRENT_KEY)]).then(([rows, current]) => {
+      if (cancelled) return;
+      const entries = rows.map((row) => row.value).sort((a, b) => b.id - a.id);
+      setSavedHistory(entries);
+      if (current) {
+        keywordRef.current = current.keyword;
+        fillInputs(current.inputs);
+        setCompetitorUrl(current.competitorUrl);
+        setCompetitorData(current.competitorData);
+        const entry = entries.find((e) => e.id === current.id);
+        if (entry) {
+          show(entry);
+          setActiveSection(current.section);
+          finish(entry).catch(() => setError("남은 콘텐츠를 만들지 못했습니다. 잠시 뒤 히스토리에서 다시 여세요."));
+        } else if (current.loading) {
+          setError("문구를 쓰는 도중에 페이지가 새로고침되어 생성이 중단되었습니다. 콘텐츠 생성을 다시 눌러주세요.");
+        }
+      }
+      setRestored(true);
+    }).catch(() => {
+      if (cancelled) return;
+      setSaveFailed(true);
+      setRestored(true);
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  // Only a keyword newly sent from another tab replaces the product; a refresh brings the same one back.
+  useEffect(() => {
+    if (!restored || !sharedKeyword || sharedKeyword === keywordRef.current) return;
+    keywordRef.current = sharedKeyword;
+    if (shownId && product === shownName && product !== sharedKeyword) {
+      // These describe the previous product and are saved with its result.
+      setUsps(""); setPrice(""); setOriginalPrice(""); setSpecs(""); setUploadedImages([]);
+    }
+    setProduct(sharedKeyword);
+  }, [restored, sharedKeyword]);
+
+  useEffect(() => {
+    if (!restored) return;
+    save(CURRENT_KEY, {
+      id: shownId, section: activeSection, loading, keyword: sharedKeyword, inputs, competitorUrl, competitorData,
+    }).catch(() => setSaveFailed(true));
+  }, [restored, shownId, activeSection, loading, sharedKeyword, product, category, platform, usps, price, originalPrice, specs,
+    uploadedImages, competitorUrl, competitorData]);
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -155,6 +231,8 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
 
   const removeImage = (filename: string) => {
     setUploadedImages((prev) => prev.filter((img) => img.filename !== filename));
+    // A saved result may still show this photo.
+    if (savedHistory.some((h) => h.inputs.uploadedImages.some((img: any) => img.filename === filename))) return;
     fetch(`/api/v1/uploads/product-image/${filename}`, { method: "DELETE" }).catch(() => {});
   };
 
@@ -182,20 +260,69 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     setCompetitorLoading(false);
   };
 
-  const generateAll = async (overrideProduct?: string) => {
-    const productName = (overrideProduct || product).trim();
-    if (!productName || loading) return;
-    setLoading(true);
-    setError("");
-
-    let entry: any = { id: Date.now(), product: productName, category, platform, createdAt: new Date().toISOString() };
-    shownRef.current = entry.id;
-    show(entry);
+  /** Makes whatever the entry still lacks, so a run cut off by a refresh picks up where it stopped. */
+  const finish = async (saved: any) => {
+    if (runningRef.current.has(saved.id)) return;
+    runningRef.current.add(saved.id);
+    let entry = saved;
     const update = (changes: any) => {
       entry = { ...entry, ...changes };
+      if (deletedRef.current.has(entry.id)) return;
       if (shownRef.current === entry.id) show(entry);
       setSavedHistory((prev) => prev.map((h) => (h.id === entry.id ? entry : h)));
+      save(RESULT_KEY + entry.id, entry).catch(() => setSaveFailed(true));
     };
+    const { info, copyResult: copy } = entry;
+    const photos: string[] = entry.inputs.uploadedImages.map((img: any) => img.url);
+    const makeDetail = (images: string[]) =>
+      post("/detail-page/generate", { ...info, category_type: copy.category, copy_data: copy.copy.page, images })
+        .then((d) => update({ detailHtml: d.html, detailSections: d.sections, missingSections: d.missing, detailImage: images[0] }));
+
+    // The seller's own photo is always better than an AI picture, so AI fills in only without one.
+    const makeImages = async () => {
+      if (photos.length) return;
+      let adding = false;
+      const addToDetail = async (url: string) => {
+        if (entry.detailImage || adding) return;
+        adding = true;
+        await makeDetail([url]).catch(() => {});
+        adding = false;
+      };
+      const ready = entry.thumbnailVariants.find((v: any) => v.generated_image?.url);
+      if (ready) await addToDetail(ready.generated_image.url);
+      await Promise.all(entry.thumbnailVariants.map(async (v: any, i: number) => {
+        if (v.generated_image) return;
+        let image: any = { failed: true };
+        try {
+          if (v.prompt) {
+            const made = await post("/image/generate", { prompt: v.prompt, width: v.dimensions[0], height: v.dimensions[1], product_name: entry.product });
+            if (made.url) image = { url: made.url };
+          }
+        } catch { /* shown as failed */ }
+        update({ thumbnailVariants: entry.thumbnailVariants.map((pv: any, pi: number) => (pi === i ? { ...pv, generated_image: image } : pv)) });
+        if (image.url) await addToDetail(image.url);
+      }));
+    };
+
+    try {
+      await Promise.all([
+        entry.thumbnailVariants || post("/thumbnail/generate", { ...info, texts: copy.copy.thumbnail_texts })
+          .then((d) => update({ thumbnailVariants: d.variants.map((v: any) => ({ ...v, photo: photos[0] })) })),
+        entry.detailHtml || makeDetail(photos),
+      ]);
+    } catch (error) {
+      runningRef.current.delete(entry.id);
+      throw error;
+    }
+    // Pictures take minutes; the caller does not wait for them.
+    makeImages().finally(() => runningRef.current.delete(entry.id));
+  };
+
+  const generateAll = async (overrideProduct?: string) => {
+    const productName = (overrideProduct || product).trim();
+    if (!productName || loading || !restored) return;
+    setLoading(true);
+    setError("");
 
     const info = {
       product_name: productName,
@@ -206,41 +333,23 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
       price: +price || 0,
       original_price: +originalPrice || 0,
     };
-    const makeDetail = (copy: any, images: string[]) =>
-      post("/detail-page/generate", { ...info, category_type: copy.category, copy_data: copy.copy.page, images })
-        .then((d) => update({ detailHtml: d.html, detailSections: d.sections, missingSections: d.missing }));
+    let entry: any = {
+      id: Date.now(), product: productName, category, platform, createdAt: new Date().toISOString(),
+      info, inputs: { ...inputs, product: productName },
+    };
+    show(entry);
 
     try {
       const isDemo = competitorData?.product?.is_demo;
       const copy = await post("/copy/generate", { ...info, improve: isDemo ? [] : competitorData?.analysis?.weaknesses || [] });
-      setSavedHistory((prev) => [entry, ...prev].slice(0, 20));
-      update({ copyResult: copy });
-      const photos = uploadedImages.map((img) => img.url);
-      const [thumbs] = await Promise.all([
-        post("/thumbnail/generate", { ...info, texts: copy.copy.thumbnail_texts }),
-        makeDetail(copy, photos),
-      ]);
-      update({ thumbnailVariants: thumbs.variants.map((v: any) => ({ ...v, photo: photos[0] })) });
-      setActiveSection("thumbnail");
-      setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 200);
-
-      // The seller's own photo is always better than an AI picture, so AI fills in only without one.
-      if (!photos.length) {
-        let hasHero = false;
-        thumbs.variants.forEach(async (v: any, i: number) => {
-          let image: any = { failed: true };
-          try {
-            if (v.prompt) {
-              const made = await post("/image/generate", { prompt: v.prompt, width: v.dimensions[0], height: v.dimensions[1], product_name: productName });
-              if (made.url) image = { url: made.url };
-            }
-          } catch { /* shown as failed */ }
-          update({ thumbnailVariants: entry.thumbnailVariants.map((pv: any, pi: number) => (pi === i ? { ...pv, generated_image: image } : pv)) });
-          if (image.url && !hasHero) {
-            hasHero = true;
-            makeDetail(copy, [image.url]).catch(() => {});
-          }
-        });
+      entry = { ...entry, copyResult: copy };
+      setSavedHistory((prev) => [entry, ...prev]);
+      save(RESULT_KEY + entry.id, entry).catch(() => setSaveFailed(true));
+      if (shownRef.current === entry.id) show(entry);
+      await finish(entry);
+      if (shownRef.current === entry.id) {
+        setActiveSection("thumbnail");
+        setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 200);
       }
     } catch {
       setError("콘텐츠를 만들지 못했습니다. 서버가 켜져 있는지 확인하고 다시 시도하세요.");
@@ -314,7 +423,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
               <option value="amazon">Amazon</option>
             </select>
           </label>
-          <button onClick={() => generateAll()} disabled={loading} style={{ padding: "10px 24px", fontSize: 15 }}>
+          <button onClick={() => generateAll()} disabled={loading || !restored} style={{ padding: "10px 24px", fontSize: 15 }}>
             {loading ? "생성 중..." : "콘텐츠 생성"}
           </button>
         </div>
@@ -342,6 +451,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
             AI가 문구를 쓰고 있습니다. 무료 AI라 1~3분 걸릴 수 있고, 다른 탭을 봐도 계속 만들어집니다.
           </p>
         )}
+        {saveFailed && <p role="alert" style={{ marginTop: 12, fontSize: 13, color: "var(--red)" }}>브라우저에 저장하지 못했습니다. 새로고침하면 결과가 사라질 수 있으니 필요한 파일은 내려받으세요.</p>}
         {error && <p role="alert" style={{ marginTop: 12, fontSize: 13, color: "var(--red)" }}>{error}</p>}
         {/* Image upload area */}
         <div style={{ marginTop: 12, padding: "12px 0", borderTop: "1px solid var(--border)" }}>
@@ -874,8 +984,8 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                 </div>
                 <button onClick={(e) => {
                   e.stopPropagation();
-                  setSavedHistory((prev) => prev.filter((h) => h.id !== entry.id));
-                }} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-tertiary)", fontSize: 14 }}>✕</button>
+                  deleteFromHistory(entry);
+                }} aria-label={`${entry.product} 결과 삭제`} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-tertiary)", fontSize: 14 }}>✕</button>
               </div>
             ))}
           </div>

@@ -63,6 +63,9 @@ def _mark_ok(name: str):
     _provider_status[name]["failures"] = 0
 
 
+_running: dict[str, asyncio.Task] = {}
+
+
 async def generate_product_image(
     prompt: str,
     negative_prompt: str = "",
@@ -77,6 +80,18 @@ async def generate_product_image(
     if cached:
         return {"url": f"/generated/{cached.name}", "provider": "cache", "cached": True}
 
+    # After a page refresh the same image is asked for again while the first request is still at work.
+    task = _running.get(key)
+    if not task:
+        task = asyncio.create_task(_create_image(key, prompt, negative_prompt, width, height, category, product_name, variant))
+        _running[key] = task
+        task.add_done_callback(lambda _: _running.pop(key, None))
+    return await asyncio.shield(task)
+
+
+async def _create_image(
+    key: str, prompt: str, negative_prompt: str, width: int, height: int, category: str, product_name: str, variant: int,
+) -> dict:
     providers = [
         ("pollinations", _gen_pollinations),
         ("huggingface", _gen_huggingface),
