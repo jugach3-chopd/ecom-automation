@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 /** Copy as the seller typed it. Half-typed values stay as they are; `tidyCopy` cleans them for use. */
 export type Copy = {
@@ -22,14 +22,16 @@ export const tidyPage = (page: any) => {
 export const COPY_FIELDS = ["title", "sub_title", "description", "cta_text", "bullet_points"];
 export const SEO_FIELDS = ["seo_title", "seo_description", "tags"];
 
-export function EditField({ label, value, onChange, rows }: { label: string; value: string; onChange: (value: string) => void; rows?: number }) {
+export function EditField({ label, value, onChange, rows, autoFocus }: {
+  label: string; value: string; onChange: (value: string) => void; rows?: number; autoFocus?: boolean;
+}) {
   const style = { width: "100%", boxSizing: "border-box" as const, fontSize: 13, lineHeight: 1.6, padding: "8px 12px" };
   return (
     <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: "var(--text-secondary)" }}>
       {label}
       {rows
         ? <textarea rows={rows} value={value} onChange={(e) => onChange(e.target.value)} style={{ ...style, resize: "vertical" }} />
-        : <input value={value} onChange={(e) => onChange(e.target.value)} style={style} />}
+        : <input value={value} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)} style={style} />}
     </label>
   );
 }
@@ -70,40 +72,74 @@ export function SeoEditor({ copy, onChange, reset }: EditorProps) {
   );
 }
 
+// The same limits are in detail_page_generator.py.
+const SECTIONS: Record<string, { title: string; item: string; max: number; blank: Record<string, string> }> = {
+  usp_3: { title: "핵심 장점", item: "장점", max: 6, blank: { title: "", desc: "" } },
+  scenario: { title: "이런 분께 추천합니다", item: "추천", max: 8, blank: { text: "" } },
+  qa: { title: "자주 묻는 질문", item: "질문", max: 10, blank: { question: "", answer: "" } },
+};
+
 export function PageEditor({ page, onChange, reset }: { page: any; onChange: (page: any) => void; reset: ReactNode }) {
+  const [added, setAdded] = useState("");
   const set = (section: string, changes: any) => onChange({ ...page, [section]: { ...page[section], ...changes } });
-  const setItem = (section: string, index: number, changes: any) =>
-    set(section, { items: page[section].items.map((item: any, i: number) => (i === index ? { ...item, ...changes } : item)) });
   const group = (title: string, children: ReactNode) => (
-    <fieldset style={{ ...column, gap: 8, border: "none", margin: 0, padding: 0 }}>
+    <fieldset style={{ ...column, gap: 8, border: "none", margin: 0, padding: 0, minWidth: 0 }}>
       <legend style={{ fontSize: 13, fontWeight: 700, padding: 0, marginBottom: 6 }}>{title}</legend>
       {children}
     </fieldset>
   );
-  const items = (section: string): any[] => page[section]?.items || [];
+  const small = { fontSize: 12, padding: "5px 12px", borderRadius: 6, background: "var(--surface-2)", border: "1px solid var(--border)", color: "var(--text-secondary)" };
+
+  /** A section whose items can be added and removed. */
+  const itemGroup = (section: string, fields: (item: any, change: (changes: any) => void, focus: boolean, label: string) => ReactNode) => {
+    const { title, item: name, max, blank } = SECTIONS[section];
+    const items: any[] = page[section]?.items || [];
+    const removeItem = (index: number) => {
+      const filled = Object.values(items[index]).some((v: any) => v.trim());
+      if (filled && !confirm(`${name} ${index + 1} 항목을 삭제할까요?`)) return;
+      set(section, { items: items.filter((_, i) => i !== index) });
+    };
+    return group(`${title} (${items.length}/${max})`, <>
+      {items.map((item, i) => (
+        <div key={i} style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            {fields(item, (changes) => set(section, { items: items.map((old, j) => (j === i ? { ...old, ...changes } : old)) }), added === `${section}-${i}`, `${name} ${i + 1}`)}
+          </div>
+          <button type="button" aria-label={`${name} ${i + 1} 삭제`} onClick={() => removeItem(i)} style={{ ...small, flexShrink: 0, padding: "9px 12px" }}>삭제</button>
+        </div>
+      ))}
+      <button type="button" disabled={items.length >= max} style={{ ...small, alignSelf: "flex-start" }}
+        onClick={() => { setAdded(`${section}-${items.length}`); set(section, { items: [...items, blank] }); }}>
+        {items.length >= max ? `최대 ${max}개까지 넣을 수 있습니다` : `+ ${name} 추가`}
+      </button>
+    </>);
+  };
+
   return (
     <div style={column}>
       {group("맨 위 문구", <>
         <EditField label="큰 제목" value={page.hero.headline} onChange={(headline) => set("hero", { headline })} />
         <EditField label="설명" value={page.hero.sub_headline} onChange={(sub_headline) => set("hero", { sub_headline })} />
       </>)}
-      {items("usp_3").length > 0 && group("핵심 장점", items("usp_3").map((u, i) => (
-        <div key={i} style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 8 }}>
-          <EditField label={`장점 ${i + 1}`} value={u.title} onChange={(title) => setItem("usp_3", i, { title })} />
-          <EditField label="설명" value={u.desc} onChange={(desc) => setItem("usp_3", i, { desc })} />
+      {itemGroup("usp_3", (u, change, focus, label) => (
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 8 }}>
+          <EditField label={label} autoFocus={focus} value={u.title} onChange={(title) => change({ title })} />
+          <EditField label="설명" value={u.desc} onChange={(desc) => change({ desc })} />
         </div>
-      )))}
-      {items("scenario").length > 0 && group("이런 분께 추천합니다", items("scenario").map((s, i) => (
-        <EditField key={i} label={`추천 ${i + 1}`} value={s.text} onChange={(text) => setItem("scenario", i, { text })} />
-      )))}
-      {items("qa").length > 0 && group("자주 묻는 질문", items("qa").map((q, i) => (
-        <div key={i} style={{ ...column, gap: 6 }}>
-          <EditField label={`질문 ${i + 1}`} value={q.question} onChange={(question) => setItem("qa", i, { question })} />
-          <EditField label="답변" rows={2} value={q.answer} onChange={(answer) => setItem("qa", i, { answer })} />
+      ))}
+      {itemGroup("scenario", (s, change, focus, label) => (
+        <EditField label={label} autoFocus={focus} value={s.text} onChange={(text) => change({ text })} />
+      ))}
+      {itemGroup("qa", (q, change, focus, label) => (
+        <div style={{ ...column, gap: 6 }}>
+          <EditField label={label} autoFocus={focus} value={q.question} onChange={(question) => change({ question })} />
+          <EditField label="답변" rows={2} value={q.answer} onChange={(answer) => change({ answer })} />
         </div>
-      )))}
+      ))}
       {group("맨 아래 문구", <EditField label="구매 유도 문구" value={page.cta.headline} onChange={(headline) => set("cta", { headline })} />)}
-      <p style={{ fontSize: 12, margin: 0, color: "var(--text-secondary)" }}>장점, 추천, 질문은 칸을 비우면 상세페이지에서 빠집니다.</p>
+      <p style={{ fontSize: 12, margin: 0, color: "var(--text-secondary)" }}>
+        빈 항목은 상세페이지에 나오지 않습니다. 질문은 답변까지 써야 나옵니다.
+      </p>
       {reset}
     </div>
   );

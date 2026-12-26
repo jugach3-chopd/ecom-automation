@@ -36,6 +36,9 @@ class DetailPageRequest:
 # Sections only the seller can fill in.
 SELLER_SECTIONS = ("spec", "certification", "review_highlight", "comparison", "bundle")
 
+# The same limits are in ContentEditors.tsx.
+MAX_ITEMS = {"usp_3": 6, "scenario": 8, "qa": 10}
+
 HERO_GRADIENTS = {
     "electronics": "linear-gradient(135deg, #0f0c29, #302b63, #24243e)",
     "fashion": "linear-gradient(135deg, #2c3e50, #4ca1af)",
@@ -51,7 +54,7 @@ CSS = """
   .detail-page h2 { color: inherit; }
   .hero { position: relative; text-align: center; }
   .usp { padding: 60px 20px; background: #f8f9fa; }
-  .usp-grid { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 30px; text-align: center; }
+  .usp-grid { display: grid; gap: 30px; text-align: center; }
   .usp-item img { width: 64px; height: 64px; }
   .usp-item h3 { font-size: 18px; margin: 12px 0 6px; }
   .usp-item p { font-size: 14px; color: #666; }
@@ -116,12 +119,14 @@ def _render_sections(req: DetailPageRequest, copy: dict[str, dict]) -> dict[str,
 
     usps = copy.get("usp_3", {}).get("items") or [{"title": u, "desc": ""} for u in req.usps]
     if usps:
+        usps = usps[:MAX_ITEMS["usp_3"]]
+        columns = 2 if len(usps) in (2, 4) else min(len(usps), 3)
         items = "".join(
             f'<div class="usp-item"><div style="font-size:22px;font-weight:800;color:#6366f1;">{i:02d}</div>'
             f'<h3>{escape(u["title"])}</h3><p>{escape(u.get("desc", ""))}</p></div>'
-            for i, u in enumerate(usps[:3], 1)
+            for i, u in enumerate(usps, 1)
         )
-        out["usp_3"] = f'<section class="usp"><div class="usp-grid">{items}</div></section>'
+        out["usp_3"] = f'<section class="usp"><div class="usp-grid" style="grid-template-columns:repeat({columns},1fr);">{items}</div></section>'
 
     if req.specs:
         rows = "".join(f"<tr><th>{escape(str(k))}</th><td>{escape(str(v))}</td></tr>" for k, v in req.specs.items())
@@ -129,7 +134,7 @@ def _render_sections(req: DetailPageRequest, copy: dict[str, dict]) -> dict[str,
 
     scenarios = req.scenarios or copy.get("scenario", {}).get("items", [])
     if scenarios:
-        items = "".join(_card(f'<p style="margin:0;font-size:15px;font-weight:600;color:#333">{escape(s["text"])}</p>', "background:#fff;") for s in scenarios[:4])
+        items = "".join(_card(f'<p style="margin:0;font-size:15px;font-weight:600;color:#333">{escape(s["text"])}</p>', "background:#fff;") for s in scenarios[:MAX_ITEMS["scenario"]])
         out["scenario"] = f'<section class="scenario"><h2>이런 분께 추천합니다</h2><div class="scenario-grid">{items}</div></section>'
 
     if req.comparison:
@@ -163,7 +168,7 @@ def _render_sections(req: DetailPageRequest, copy: dict[str, dict]) -> dict[str,
 
     qa = copy.get("qa", {}).get("items", [])
     if qa:
-        items = "".join(f'<div class="qa-item"><h4>Q. {escape(q["question"])}</h4><p>A. {escape(q["answer"])}</p></div>' for q in qa[:5])
+        items = "".join(f'<div class="qa-item"><h4>Q. {escape(q["question"])}</h4><p>A. {escape(q["answer"])}</p></div>' for q in qa[:MAX_ITEMS["qa"]])
         out["qa"] = f'<section class="qa"><h2>자주 묻는 질문</h2><div class="qa-list">{items}</div></section>'
 
     price = ""
