@@ -127,19 +127,9 @@ class SmartStoreCrawler(BaseCrawler):
         super().__init__(region="kr")
 
     async def crawl(self, target: str, **kwargs) -> list[dict]:
-        from app.core.config import settings
         page = kwargs.get("page", 1)
 
-        # Try Naver Shopping API first (if keys configured)
-        if settings.naver_api_client_id and settings.naver_api_client_secret:
-            try:
-                api_results = await self._crawl_naver_api(target, page, settings)
-                if api_results:
-                    return api_results
-            except Exception:
-                pass
-
-        # Fallback: scrape directly
+        # Scrape Naver Shopping search directly
         sort = kwargs.get("sort", "rel")
         params = {
             "query": target,
