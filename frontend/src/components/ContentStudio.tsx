@@ -27,6 +27,9 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [savedHistory, setSavedHistory] = useState<any[]>([]);
   const [copiedField, setCopiedField] = useState("");
+  const [competitorUrl, setCompetitorUrl] = useState("");
+  const [competitorLoading, setCompetitorLoading] = useState(false);
+  const [competitorData, setCompetitorData] = useState<any>(null);
 
   const copyToClipboard = async (text: string, field: string) => {
     try {
@@ -116,6 +119,33 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   const removeImage = (filename: string) => {
     setUploadedImages((prev) => prev.filter((img) => img.filename !== filename));
     fetch(`/api/v1/uploads/product-image/${filename}`, { method: "DELETE" }).catch(() => {});
+  };
+
+  const analyzeCompetitor = async () => {
+    if (!competitorUrl.trim()) return;
+    setCompetitorLoading(true);
+    try {
+      const res = await fetch("/api/v1/competitor/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: competitorUrl }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        alert(err.detail || "경쟁사 페이지를 분석할 수 없습니다.");
+        setCompetitorLoading(false);
+        return;
+      }
+      const data = await res.json();
+      setCompetitorData(data);
+      if (data.product?.product_name && !product.trim()) {
+        setProduct(data.product.product_name);
+      }
+      if (data.product?.category) {
+        setCategory(data.product.category);
+      }
+    } catch { alert("경쟁사 분석 중 오류가 발생했습니다."); }
+    setCompetitorLoading(false);
   };
 
   const generateAll = async () => {
@@ -288,6 +318,136 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                   }}>✕</button>
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+
+        {/* Competitor URL input */}
+        <div style={{ marginTop: 12, padding: "12px 0", borderTop: "1px solid var(--border)" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span style={{ fontSize: 13, color: "var(--text-secondary)", fontWeight: 500, whiteSpace: "nowrap" }}>경쟁사 분석</span>
+            <input
+              value={competitorUrl}
+              onChange={(e) => setCompetitorUrl(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && analyzeCompetitor()}
+              placeholder="경쟁사 제품 URL 또는 제품명 입력 (예: 블루투스 이어폰)"
+              style={{ flex: 1, fontSize: 13, padding: "8px 12px", background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: 8, color: "var(--text-primary)" }}
+            />
+            <button onClick={analyzeCompetitor} disabled={competitorLoading} style={{
+              fontSize: 12, padding: "8px 16px", background: "linear-gradient(135deg, #f59e0b, #d97706)", border: "none",
+              borderRadius: 8, color: "#fff", cursor: "pointer", fontWeight: 600, whiteSpace: "nowrap", opacity: competitorLoading ? 0.6 : 1,
+            }}>
+              {competitorLoading ? "분석 중..." : "경쟁사 분석"}
+            </button>
+          </div>
+
+          {competitorData && (
+            <div style={{ marginTop: 12, padding: 16, background: "var(--surface)", borderRadius: 12, border: "1px solid var(--border)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0 }}>경쟁사 제품 분석</h3>
+                <div style={{
+                  fontSize: 20, fontWeight: 800,
+                  color: competitorData.analysis.score >= 70 ? "#10b981" : competitorData.analysis.score >= 40 ? "#f59e0b" : "#ef4444",
+                }}>{competitorData.analysis.score}점</div>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 12 }}>
+                <div>
+                  <div style={{ fontSize: 12, color: "var(--text-tertiary)", marginBottom: 4 }}>제품명</div>
+                  <div style={{ fontSize: 13, fontWeight: 600 }}>{competitorData.product.product_name}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: 12, color: "var(--text-tertiary)", marginBottom: 4 }}>가격</div>
+                  <div style={{ fontSize: 13, fontWeight: 600 }}>
+                    {competitorData.product.price ? `${competitorData.product.price.toLocaleString()}원` : "정보 없음"}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: 12, color: "var(--text-tertiary)", marginBottom: 4 }}>이미지</div>
+                  <div style={{ fontSize: 13 }}>{competitorData.product.image_count}장</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: 12, color: "var(--text-tertiary)", marginBottom: 4 }}>리뷰</div>
+                  <div style={{ fontSize: 13 }}>
+                    {competitorData.product.review_count > 0
+                      ? `${competitorData.product.review_count}건 (${competitorData.product.rating}점)`
+                      : "정보 없음"}
+                  </div>
+                </div>
+              </div>
+
+              {/* Competitor images preview */}
+              {competitorData.product.images.length > 0 && (
+                <div style={{ marginBottom: 12 }}>
+                  <div style={{ fontSize: 12, color: "var(--text-tertiary)", marginBottom: 6 }}>경쟁사 이미지</div>
+                  <div style={{ display: "flex", gap: 6, overflowX: "auto" }}>
+                    {competitorData.product.images.slice(0, 5).map((src: string, i: number) => (
+                      <img key={i} src={src} alt={`경쟁사${i + 1}`} style={{
+                        width: 64, height: 64, objectFit: "cover", borderRadius: 6, border: "1px solid var(--border)", flexShrink: 0,
+                      }} onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                <div>
+                  <div style={{ fontSize: 12, color: "#10b981", fontWeight: 600, marginBottom: 4 }}>강점</div>
+                  {competitorData.analysis.strengths.map((s: string, i: number) => (
+                    <div key={i} style={{ fontSize: 11, color: "var(--text-secondary)", padding: "2px 0" }}>✓ {s}</div>
+                  ))}
+                </div>
+                <div>
+                  <div style={{ fontSize: 12, color: "#ef4444", fontWeight: 600, marginBottom: 4 }}>약점 (공략 포인트)</div>
+                  {competitorData.analysis.weaknesses.map((w: string, i: number) => (
+                    <div key={i} style={{ fontSize: 11, color: "var(--text-secondary)", padding: "2px 0" }}>✗ {w}</div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Market comparison */}
+              {competitorData.market && (
+                <div style={{ marginTop: 12, padding: 10, background: "var(--surface-2)", borderRadius: 8 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>시장 비교</div>
+                  <div style={{ display: "flex", gap: 16, fontSize: 12, color: "var(--text-secondary)" }}>
+                    <span>평균가: {competitorData.market.avg_price?.toLocaleString()}원</span>
+                    <span>최저: {competitorData.market.price_range?.min?.toLocaleString()}원</span>
+                    <span>최고: {competitorData.market.price_range?.max?.toLocaleString()}원</span>
+                    <span>경쟁사: {competitorData.market.competitor_count}개</span>
+                  </div>
+                </div>
+              )}
+
+              {/* Competitor product images */}
+              {competitorData.competitors && competitorData.competitors.length > 0 && (
+                <div style={{ marginTop: 12 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>경쟁 제품 TOP 5</div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    {competitorData.competitors.map((c: any, i: number) => (
+                      <div key={i} style={{
+                        display: "flex", alignItems: "center", gap: 10, padding: 8,
+                        background: "var(--surface-2)", borderRadius: 8, fontSize: 12,
+                      }}>
+                        {c.image && (
+                          <img src={c.image} alt="" style={{ width: 40, height: 40, objectFit: "cover", borderRadius: 6, flexShrink: 0 }}
+                            onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />
+                        )}
+                        <div style={{ flex: 1, overflow: "hidden" }}>
+                          <div style={{ fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</div>
+                          <div style={{ color: "var(--text-tertiary)", fontSize: 11 }}>{c.mall}</div>
+                        </div>
+                        <div style={{ fontWeight: 700, color: "var(--accent)", whiteSpace: "nowrap" }}>
+                          {c.price?.toLocaleString()}원
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div style={{ marginTop: 12, padding: 10, background: "linear-gradient(135deg, rgba(99,102,241,0.1), rgba(168,85,247,0.1))", borderRadius: 8, fontSize: 12, color: "var(--text-secondary)" }}>
+                💡 위 약점을 보완하여 경쟁사보다 더 나은 콘텐츠를 생성합니다. 제품명을 확인 후 <strong>"콘텐츠 생성"</strong> 버튼을 클릭하세요.
+              </div>
             </div>
           )}
         </div>
