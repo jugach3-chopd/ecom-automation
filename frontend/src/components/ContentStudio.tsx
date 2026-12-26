@@ -8,11 +8,11 @@ import {
 } from "@/components/ContentEditors";
 import { load, loadAll, remove, save } from "@/lib/browserStore";
 import { downloadFile, downloadZip, drawSquare, pngBytes, safeName, textBytes } from "@/lib/exportFiles";
-import { AI_FOLDER, IMAGE_TYPES, type ImageEntry, PHOTO_FOLDER, readContentExport, restoreFile } from "@/lib/contentResult";
+import StrategyPanel, { AiNotice } from "@/components/StrategyPanel";
+import { AI_FOLDER, CONTENT_RESULT_KEY, IMAGE_TYPES, type ImageEntry, PHOTO_FOLDER, readContentExport, restoreFile } from "@/lib/contentResult";
 import { ImportError } from "@/lib/importFiles";
 
-// Change the version when the saved shape changes, so old data is not restored into new code.
-const RESULT_KEY = "content-result-v1:";
+const RESULT_KEY = CONTENT_RESULT_KEY;
 const CURRENT_KEY = "content-current-v1";
 
 async function post(path: string, body: unknown) {
@@ -142,6 +142,8 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   const detailTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [editing, setEditing] = useState(false);
   const [detailError, setDetailError] = useState(false);
+  const [stage, setStage] = useState("");
+  const [ai, setAi] = useState<any>(null);
   const [platform, setPlatform] = useState("smartstore");
   const [loading, setLoading] = useState(false);
   const [activeSection, setActiveSection] = useState("thumbnail");
@@ -319,7 +321,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   const loadFromHistory = (entry: any) => {
     fillInputs(entry.inputs);
     show(entry);
-    setActiveSection("thumbnail");
+    setActiveSection(entry.strategy ? "strategy" : "thumbnail");
     finish(entry).catch(() => setError("남은 콘텐츠를 만들지 못했습니다. 잠시 뒤 히스토리에서 다시 여세요."));
   };
 
@@ -445,12 +447,12 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     const run = (detailRunRef.current.get(id) || 0) + 1;
     detailRunRef.current.set(id, run);
     const photos = entry.inputs.uploadedImages.map((img: any) => img.url);
-    const ready = entry.detailImage || entry.thumbnailVariants?.find((v: any) => v.generated_image?.url)?.generated_image.url;
-    const images = photos.length ? photos : ready ? [ready] : [];
+    const made = (entry.thumbnailVariants || []).map((v: any) => v.generated_image?.url).filter(Boolean);
+    const images = photos.length ? photos : made;
     const { copy, category } = entry.copyResult;
-    const d = await post("/detail-page/generate", { ...entry.info, usps: [], category_type: category, copy_data: tidyPage(copy.page), images });
+    const d = await post("/detail-page/generate", { ...entry.info, usps: [], highlights: entry.info.usps, category_type: category, copy_data: tidyPage(copy.page), images });
     if (detailRunRef.current.get(id) !== run) return;
-    patch(id, { detailHtml: d.html, detailSections: d.sections, missingSections: d.missing, detailImage: images[0], detailStale: false });
+    patch(id, { detailHtml: d.html, detailSections: d.sections, missingSections: d.missing, detailImages: images.length, detailStale: false });
   };
 
   const rebuildDetail = (id: number) => {
@@ -504,14 +506,8 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     // The seller's own photo is always better than an AI picture, so AI fills in only without one.
     const makeImages = async () => {
       if (photos.length) return;
-      let adding = false;
-      const addToDetail = async () => {
-        if (latest().detailImage || adding) return;
-        adding = true;
-        await buildDetail(id).catch(() => {});
-        adding = false;
-      };
-      if (latest().thumbnailVariants.some((v: any) => v.generated_image?.url)) await addToDetail();
+      const addToDetail = () => buildDetail(id).catch(() => {});
+      if (latest().thumbnailVariants.filter((v: any) => v.generated_image?.url).length > (latest().detailImages || 0)) await addToDetail();
       await Promise.all(latest().thumbnailVariants.map(async (v: any, i: number) => {
         if (v.generated_image) return;
         let image: any = { failed: true };
@@ -540,20 +536,25 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     makeImages().finally(() => runningRef.current.delete(id));
   };
 
-  const generateAll = async (overrideProduct?: string) => {
+  const generateAll = async (overrideProduct?: string, overrideSpecs?: string) => {
     const productName = (overrideProduct || product).trim();
     if (!productName || loading || !restored) return;
     setLoading(true);
     setError("");
 
-    let entry: any = newEntry({ ...inputs, product: productName });
+    let entry: any = newEntry({ ...inputs, product: productName, specs: overrideSpecs ?? specs });
     const { info } = entry;
     const before = latestRef.current.get(shownRef.current);
     show(entry);
 
     try {
+      setStage("사람들이 실제로 검색하는 말을 모아 판매 전략을 세우고 있습니다.");
+      const strategy = await post("/strategy", info);
+      setAi(strategy.ai);
+      entry = { ...entry, strategy };
+      setStage("전략에 맞춰 판매 문구와 상세페이지를 쓰고 있습니다.");
       const isDemo = competitorData?.product?.is_demo;
-      const copy = await post("/copy/generate", { ...info, improve: isDemo ? [] : competitorData?.analysis?.weaknesses || [] });
+      const copy = await post("/copy/generate", { ...info, plan: strategy.plan, improve: isDemo ? [] : competitorData?.analysis?.weaknesses || [] });
       if (before?.product === productName) Object.assign(copy.copy.page, sellerSections(before.copyResult.copy.page));
       entry = withSpec({ ...entry, copyResult: copy });
       latestRef.current.set(entry.id, entry);
@@ -562,7 +563,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
       if (shownRef.current === entry.id) show(entry);
       await finish(entry);
       if (shownRef.current === entry.id) {
-        setActiveSection("thumbnail");
+        setActiveSection("strategy");
         setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 200);
       }
     } catch {
@@ -574,6 +575,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   const hasResult = thumbnailVariants.length > 0 || detailHtml || copyResult;
 
   const sections = [
+    ...(shown?.strategy ? [{ key: "strategy", label: "판매 전략" }] : []),
     { key: "thumbnail", label: "썸네일 디자인" },
     { key: "copy", label: "판매 카피" },
     { key: "detail", label: "상세페이지" },
@@ -581,7 +583,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   ];
 
   const sectionLabels: Record<string, string> = {
-    hero: "히어로 이미지", usp_3: "핵심 장점", spec: "상품 정보", scenario: "이런 분께 추천합니다",
+    hero: "맨 위 이미지", empathy: "고객의 불편", checklist: "사기 전에 확인할 것", howto: "오래 쓰는 방법", usp_3: "핵심 장점", spec: "상품 정보", scenario: "이런 분께 추천합니다",
     comparison: "경쟁 비교", review_highlight: "리뷰", certification: "인증", bundle: "구성품",
     qa: "자주 묻는 질문", cta: "구매 유도",
   };
@@ -608,7 +610,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
         <div style={{ fontSize: 11, color: "var(--text-tertiary)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6 }}>Product Content</div>
         <h2 style={{ fontSize: 20, marginBottom: 4, fontWeight: 700, letterSpacing: "-0.03em" }}>제품 콘텐츠 생성</h2>
         <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 0 }}>
-          제품명을 입력하면 썸네일 A/B/C, 판매 카피, 상세페이지, SEO 태그를 만듭니다. 장점과 상품 정보를 넣을수록 구체적으로 나옵니다.
+          실제 검색어로 고객의 고민을 찾아 판매 전략을 세우고, 그 전략으로 썸네일, 판매 카피, 상세페이지를 만듭니다. 장점과 상품 정보를 넣을수록 잘 팔리는 문구가 나옵니다.
         </p>
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 10, fontSize: 13 }}>
           <button type="button" onClick={() => importInput.current?.click()} disabled={!restored || loading || exporting || importing} style={{
@@ -679,9 +681,10 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
         </div>
         {loading && (
           <p role="status" style={{ marginTop: 12, fontSize: 13, color: "var(--text-secondary)" }}>
-            AI가 문구를 쓰고 있습니다. 무료 AI라 1~3분 걸릴 수 있고, 다른 탭을 봐도 계속 만들어집니다.
+            {stage} 무료 AI라 2~4분 걸릴 수 있고, 다른 탭을 봐도 계속 만들어집니다.
           </p>
         )}
+        <AiNotice ai={ai} />
         {saveFailed && <p role="alert" style={{ marginTop: 12, fontSize: 13, color: "var(--red)" }}>브라우저에 저장하지 못했습니다. 새로고침하면 결과가 사라질 수 있으니 필요한 파일은 내려받으세요.</p>}
         {error && <p role="alert" style={{ marginTop: 12, fontSize: 13, color: "var(--red)" }}>{error}</p>}
         {/* Image upload area */}
@@ -904,11 +907,15 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
           {/* Source indicator */}
           {copyResult?.copy && (
             <div style={{ marginBottom: 16, display: "flex", alignItems: "center", gap: 8 }}>
-              <span className={`badge ${copyResult.copy.source === "template" ? "badge-yellow" : "badge-green"}`} style={{ fontSize: 10 }}>
-                {copyResult.copy.source === "template" ? "기본 문구" : "AI 작성"}
+              <span className={`badge ${["template", "notes"].includes(copyResult.copy.source) ? "badge-yellow" : "badge-green"}`} style={{ fontSize: 10 }}>
+                {copyResult.copy.source === "notes" ? "전문 자료 기반" : copyResult.copy.source === "template" ? "기본 문구" : "AI 작성"}
               </span>
               <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                {copyResult.copy.source === "template"
+                {copyResult.copy.source === "notes" && !copyResult.has_facts
+                  ? "제품의 장점이 비어 있어 이 제품을 사야 할 이유가 아직 없습니다. 장점을 입력하거나 판매 전략 탭의 질문에 답하고 다시 만들어 주세요."
+                  : copyResult.copy.source === "notes"
+                  ? "AI가 답하지 않아 입력한 장점과 이 제품군의 판매 자료로 썼습니다. 내 제품과 맞는지 확인하고 쓰세요. 나중에 다시 생성하면 AI가 이 제품에 맞게 더 다듬습니다."
+                  : copyResult.copy.source === "template"
                   ? "AI가 답하지 않아 입력한 내용만으로 만들었습니다. 잠시 뒤 다시 생성해 보세요."
                   : !copyResult.has_facts
                   ? "제품 장점과 상품 정보가 비어 있어 AI가 일반적인 특징으로 썼습니다. 실제와 다른 내용이 있는지 꼭 확인하고, 장점을 입력해 다시 만드는 것을 권합니다."
@@ -920,6 +927,15 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                 </button>
               )}
             </div>
+          )}
+
+          {activeSection === "strategy" && shown?.strategy && (
+            <StrategyPanel key={shown.id} strategy={shown.strategy} busy={loading} answered={shown.inputs.specs}
+              onAnswer={(lines) => {
+                const merged = [shown.inputs.specs.trim(), lines].filter(Boolean).join("\n");
+                fillInputs({ ...shown.inputs, specs: merged });
+                generateAll(shown.product, merged);
+              }} />
           )}
 
           {/* === THUMBNAIL === */}

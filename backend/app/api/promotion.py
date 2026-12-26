@@ -5,11 +5,9 @@ import logging
 import httpx
 from fastapi import APIRouter, HTTPException
 
-from app.services.image_generator import ImageContentSpec
 from app.services.promo_analysis import PLATFORM_BEST_PRACTICES, run_promo_analysis
-from app.services.promo_writer import VARIANT_COUNT, write_carousel, write_video
+from app.services.promo_writer import VARIANT_COUNT, PromoRequest, write_carousel, write_video
 from app.services.trend_collector import collect_trends
-from app.services.video_generator import VideoContentSpec
 
 logger = logging.getLogger(__name__)
 
@@ -80,39 +78,23 @@ async def get_trends(data: dict):
     return {**trends, "platform_tips": PLATFORM_BEST_PRACTICES.get(data.get("platform", ""), {})}
 
 
+def promo_request(data: dict) -> PromoRequest:
+    name = str(data.get("product_name") or "").strip()[:100]
+    if not name:
+        raise HTTPException(422, "제품명을 입력하세요")
+    return PromoRequest(
+        product_name=name, platform=data.get("platform", "instagram_reels"), usps=data.get("usps", []), specs=data.get("specs", {}),
+        price=data.get("price", 0), titles=data.get("trend_titles", []), plan=data.get("plan"),
+    )
+
+
 @router.post("/video/generate")
 async def generate_videos(data: dict):
     """Write one short-form video script variant."""
-    spec = VideoContentSpec(
-        product_name=data["product_name"],
-        keywords=data.get("keywords", []),
-        platform=data.get("platform", "youtube_shorts"),
-        video_type=data.get("video_type", "product_review"),
-        duration_target=data.get("duration_target", 30),
-        hook_type=data.get("hook_type", "benefit"),
-        tone=data.get("tone", "energetic"),
-        language=data.get("language", "ko"),
-    )
-    return await write_video(
-        spec, usps=data.get("usps", []), price=data.get("price", 0),
-        titles=data.get("trend_titles", []), index=_variant_index(data),
-    )
+    return await write_video(promo_request(data), _variant_index(data))
 
 
 @router.post("/image/generate")
 async def generate_images(data: dict):
     """Write one image carousel variant."""
-    spec = ImageContentSpec(
-        product_name=data["product_name"],
-        keywords=data.get("keywords", []),
-        platform=data.get("platform", "instagram_post"),
-        template=data.get("template", "product_showcase"),
-        color_palette=data.get("color_palette", "warm"),
-        tone=data.get("tone", "casual"),
-        language=data.get("language", "ko"),
-        brand_name=data.get("brand_name", ""),
-        price=data.get("price", 0),
-        reviews=data.get("reviews", []),
-        usps=data.get("usps", []),
-    )
-    return await write_carousel(spec, titles=data.get("trend_titles", []), index=_variant_index(data))
+    return await write_carousel(promo_request(data), _variant_index(data))

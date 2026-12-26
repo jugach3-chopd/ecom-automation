@@ -3,6 +3,8 @@
 from datetime import datetime
 from fastapi import APIRouter
 
+from app.api.promotion import promo_request
+from app.services.marketing_writer import economics, four_weeks, write_ads, write_blog
 from app.services.campaign_engine import generate_campaign_plan, calculate_budget_allocation, generate_posting_calendar
 from app.services.performance_optimizer import (
     ChannelPerformance, analyze_channel_performance, generate_optimization_actions, recommend_next_iteration,
@@ -134,3 +136,18 @@ async def suggest_tests(data: dict):
         existing_tests=data.get("existing_tests", []),
     )
     return {"suggestions": suggestions}
+
+
+@router.post("/playbook")
+async def make_playbook(data: dict):
+    """Ads, a four-week plan and break-even numbers for one product."""
+    req = promo_request(data)
+    budget = max(0, int(data.get("budget_krw") or 0))
+    money = economics(req.price, max(0, int(data.get("unit_cost") or 0)), min(max(float(data.get("fee_pct") or 0), 0), 100), budget)
+    return {"ads": await write_ads(req), "weeks": four_weeks(req, budget, money), "economics": money}
+
+
+@router.post("/blog")
+async def make_blog(data: dict):
+    """An information post for a blog, written openly as the seller."""
+    return await write_blog(promo_request(data))

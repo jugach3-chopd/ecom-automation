@@ -1,8 +1,12 @@
+import { loadAll } from "@/lib/browserStore";
 import { DATA_FILE, ImportError, list, num, readableImage, readZip, str } from "@/lib/importFiles";
 
 export const AI_FOLDER = "AI 이미지 원본";
 export const PHOTO_FOLDER = "제품 사진";
 export const IMAGE_TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif" };
+
+// Change the version when the saved shape changes, so old data is not restored into new code.
+export const CONTENT_RESULT_KEY = "content-result-v1:";
 
 const CATEGORIES = ["electronics", "fashion", "food", "beauty", "home", "general"];
 const PLATFORMS = ["smartstore", "coupang", "amazon"];
@@ -12,8 +16,8 @@ export type ImageEntry = { url: string; path: string; type: string };
 
 /** The file that lets an exported ZIP be opened again. The detail page is left out, because it is rebuilt from the copy. */
 export function restoreFile(entry: any, images: ImageEntry[]): Record<string, Uint8Array> {
-  const { inputs, copyResult, thumbnailVariants, original } = entry;
-  const data = { version: 1, kind: "content", result: { inputs, copyResult, thumbnailVariants, original }, images };
+  const { inputs, copyResult, thumbnailVariants, original, strategy } = entry;
+  const data = { version: 1, kind: "content", result: { inputs, copyResult, thumbnailVariants, original, strategy }, images };
   return { [DATA_FILE]: new TextEncoder().encode(JSON.stringify(data)) };
 }
 
@@ -27,12 +31,30 @@ const parseCopy = (raw: any) => {
     bullet_points: list(raw?.bullet_points).map(str), tags: list(raw?.tags).map(str), thumbnail_texts: list(raw?.thumbnail_texts).map(str),
     page: {
       hero: { headline: str(page?.hero?.headline), sub_headline: str(page?.hero?.sub_headline) },
+      empathy: { ...items(page?.empathy, ["text"]), closing: str(page?.empathy?.closing) },
+      checklist: items(page?.checklist, ["title", "desc"]), howto: items(page?.howto, ["title", "desc"]),
       usp_3: items(page?.usp_3, ["title", "desc"]), scenario: items(page?.scenario, ["text"]),
       qa: items(page?.qa, ["question", "answer"]), certification: items(page?.certification, ["text", "number"]),
       review_highlight: items(page?.review_highlight, ["text", "reviewer", "stars"]), bundle: items(page?.bundle, ["name", "qty"]),
       ...(page?.spec && { spec: items(page.spec, ["name", "value"]) }),
       comparison: { ...items(page?.comparison, ["feature", "ours", "theirs"]), label: str(page?.comparison?.label) }, cta: { headline: str(page?.cta?.headline) },
       ...(Array.isArray(page?.order) && { order: page.order.slice(0, 20).map(str) }),
+    },
+  };
+};
+
+const parseStrategy = (raw: any) => {
+  const plan = raw?.plan;
+  if (!str(plan?.message)) return undefined;
+  const rows = (value: unknown, fields: string[]) => list(value).slice(0, 10).map((x) => Object.fromEntries(fields.map((f) => [f, str(x?.[f])])));
+  return {
+    searches: list(raw.searches).slice(0, 60).map(str), source: str(raw.source),
+    plan: {
+      message: str(plan.message), reason: str(plan.reason),
+      target: Object.fromEntries(["who", "moment", "want"].map((f) => [f, str(plan.target?.[f])])),
+      pains: rows(plan.pains, ["pain", "search", "answer"]), worries: rows(plan.worries, ["worry", "answer"]),
+      angles: rows(plan.angles, ["name", "hook", "story"]), keywords: list(plan.keywords).slice(0, 10).map(str),
+      questions: rows(plan.questions, ["label", "ask", "why"]),
     },
   };
 };
@@ -102,10 +124,18 @@ export async function readContentExport(file: File) {
     },
     copyResult: { copy, category: pick(raw.copyResult.category, CATEGORIES, "general"), has_facts: raw.copyResult.has_facts === true },
     thumbnailVariants: variants.length > 0 ? variants : undefined,
+    strategy: parseStrategy(raw.strategy),
     // The copy before the seller's edits.
     ...(raw.original?.copy && {
       original: { copy: parseCopy(raw.original.copy), texts: raw.original.texts ? variants.map((v, i) => str(list(raw.original.texts)[i] ?? v.text)) : undefined },
     }),
     lost,
   };
+}
+
+/** The newest result for this product, so promotion and marketing say the same thing as the detail page. */
+export async function resultFor(product: string): Promise<any | undefined> {
+  const name = product.trim();
+  const rows = await loadAll<any>(CONTENT_RESULT_KEY).catch(() => []);
+  return rows.map((row) => row.value).filter((entry) => entry.product === name && entry.strategy).sort((a, b) => b.id - a.id)[0];
 }

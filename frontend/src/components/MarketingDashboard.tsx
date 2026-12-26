@@ -1,454 +1,283 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import DemoNotice from "@/components/DemoNotice";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { load, save } from "@/lib/browserStore";
+import { resultFor } from "@/lib/contentResult";
 
-const DEMO_METRICS = [
-  { channel: "instagram_reels", impressions: 85000, clicks: 3400, conversions: 102, revenue_krw: 3060000, cost_krw: 0, engagement: 5100, views: 68000 },
-  { channel: "tiktok", impressions: 120000, clicks: 4200, conversions: 84, revenue_krw: 2520000, cost_krw: 0, engagement: 9600, views: 96000 },
-  { channel: "naver_shopping_ad", impressions: 45000, clicks: 1350, conversions: 54, revenue_krw: 1620000, cost_krw: 405000, engagement: 0, views: 0 },
-  { channel: "facebook_ad", impressions: 60000, clicks: 900, conversions: 27, revenue_krw: 810000, cost_krw: 300000, engagement: 1200, views: 0 },
-];
-
-const DEMO_VARIANTS = [
-  { id: "A", name: "제품 리뷰 영상", impressions: 15000, clicks: 600, conversions: 18, engagement: 900 },
-  { id: "B", name: "UGC 스타일 영상", impressions: 15000, clicks: 750, conversions: 22, engagement: 1200 },
-  { id: "C", name: "라이프스타일 영상", impressions: 15000, clicks: 525, conversions: 15, engagement: 1050 },
-];
+const STATE_KEY = "marketing-current-v1";
+const muted = { color: "var(--text-secondary)" };
+const won = (n: number) => `${Math.round(n).toLocaleString()}원`;
+const digits = (text: string) => Number(text.replace(/\D/g, "")) || 0;
 
 async function post(path: string, body: unknown) {
-  const res = await fetch(`/api/v1/marketing${path}`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  });
+  const res = await fetch(`/api/v1${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }
 
-const channelLabel: Record<string, string> = {
-  instagram_reels: "릴스", tiktok: "틱톡", youtube_shorts: "쇼츠", instagram_post: "인스타",
-  facebook_ad: "FB 광고", naver_shopping_ad: "네이버 쇼핑광고", google_ads: "구글 광고", kakao_moment: "카카오 모먼트",
-};
+type Form = { product: string; price: string; cost: string; fee: string; budget: string };
+type Row = { name: string; views: string; clicks: string; orders: string; spend: string };
+type Saved = { form: Form; result: any; rows: Row[]; section: string; keyword?: string };
 
-interface MarketingDashboardProps {
-  sharedKeyword?: string;
+const BLANK_FORM: Form = { product: "", price: "", cost: "", fee: "6", budget: "1000000" };
+const BLANK_ROW: Row = { name: "", views: "", clicks: "", orders: "", spend: "" };
+
+function CopyButton({ text, label = "복사" }: { text: string; label?: string }) {
+  const [note, setNote] = useState("");
+  return (
+    <button type="button" style={{ fontSize: 12, padding: "4px 12px", flexShrink: 0 }} onClick={async () => {
+      await navigator.clipboard.writeText(text).then(() => setNote("복사됨"), () => setNote("복사 실패"));
+      setTimeout(() => setNote(""), 1500);
+    }}>{note || label}</button>
+  );
 }
 
-export default function MarketingDashboard({ sharedKeyword }: MarketingDashboardProps) {
-  const [product, setProduct] = useState("");
+function Field({ label, value, onChange, placeholder }: { label: string; value: string; onChange: (value: string) => void; placeholder?: string }) {
+  return (
+    <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+      <span style={muted}>{label}</span>
+      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} style={{ padding: "10px 14px", width: "100%", boxSizing: "border-box" }} />
+    </label>
+  );
+}
+
+function Lines({ title, limit, items }: { title: string; limit: number; items: string[] }) {
+  return (
+    <div className="card">
+      <h2>{title}</h2>
+      {items.map((text) => (
+        <div key={text} style={{ display: "flex", gap: 12, alignItems: "center", padding: "10px 0", borderTop: "1px solid var(--border)", fontSize: 15 }}>
+          <span style={{ flex: 1 }}>{text}</span>
+          <span style={{ fontSize: 12, ...muted }}>{text.length}/{limit}자</span>
+          <CopyButton text={text} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** What to do with one ad, from its own numbers. */
+function verdict(row: Row, margin: number): { text: string; color: string } {
+  const [views, clicks, orders, spend] = [row.views, row.clicks, row.orders, row.spend].map(digits);
+  if (!clicks) return views >= 1000 ? { text: "1,000번 보여도 클릭이 없습니다. 첫 화면과 첫 문장을 바꾸세요.", color: "var(--red)" } : { text: "숫자를 넣으면 판단해 드립니다.", color: "var(--text-secondary)" };
+  if (clicks < 100) return { text: `아직 판단하기 이릅니다. 클릭 ${100 - clicks}번을 더 모으세요.`, color: "var(--yellow)" };
+  if (!orders) return { text: "클릭은 오는데 사지 않습니다. 광고보다 상세페이지 첫 화면, 가격, 후기를 먼저 고치세요.", color: "var(--red)" };
+  if (margin <= 0) return { text: "판매가와 원가를 넣으면 남는지 계산해 드립니다.", color: "var(--text-secondary)" };
+  const left = margin * orders - spend;
+  return left > 0
+    ? { text: `광고비를 빼고 ${won(left)} 남았습니다. 하루 예산을 20%씩 올려 보세요.`, color: "var(--green)" }
+    : { text: `광고비를 빼면 ${won(-left)} 손해입니다. 클릭 비용을 낮추거나 끄세요.`, color: "var(--red)" };
+}
+
+export default function MarketingDashboard({ sharedKeyword }: { sharedKeyword?: string }) {
+  const [form, setForm] = useState(BLANK_FORM);
+  const [result, setResult] = useState<any>(null);
+  const [rows, setRows] = useState<Row[]>([BLANK_ROW]);
+  const [section, setSection] = useState("ads");
+  const [restored, setRestored] = useState(false);
+  const [stage, setStage] = useState("");
+  const [error, setError] = useState("");
+  const [saveFailed, setSaveFailed] = useState(false);
+  const keyword = useRef<string | undefined>(undefined);
+  const set = (changes: Partial<Form>) => setForm((old) => ({ ...old, ...changes }));
 
   useEffect(() => {
-    if (sharedKeyword && !product) setProduct(sharedKeyword);
-  }, [sharedKeyword]);
-  const [budget, setBudget] = useState(1000000);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [activeSection, setActiveSection] = useState("campaign");
+    let cancelled = false;
+    load<Saved>(STATE_KEY).then((saved) => {
+      if (cancelled) return;
+      if (saved) {
+        setForm(saved.form); setResult(saved.result); setRows(saved.rows); setSection(saved.section);
+        keyword.current = saved.keyword;
+      }
+      setRestored(true);
+    }, () => { if (!cancelled) { setSaveFailed(true); setRestored(true); } });
+    return () => { cancelled = true; };
+  }, []);
 
-  const [campaignPlan, setCampaignPlan] = useState<any>(null);
-  const [perfResult, setPerfResult] = useState<any>(null);
-  const [abResult, setAbResult] = useState<any>(null);
+  // Only a keyword newly sent from another tab replaces the product. The old one's price and cost go with it.
+  useEffect(() => {
+    if (!restored || !sharedKeyword || sharedKeyword === keyword.current) return;
+    keyword.current = sharedKeyword;
+    setForm((old) => (old.product === sharedKeyword ? old : { ...old, product: sharedKeyword, price: "", cost: "" }));
+  }, [restored, sharedKeyword]);
 
-  const runAll = async () => {
-    if (!product.trim()) return;
-    setLoading(true);
+  useEffect(() => {
+    if (!restored) return;
+    save(STATE_KEY, { form, result, rows, section, keyword: sharedKeyword }).catch(() => setSaveFailed(true));
+  }, [restored, form, result, rows, section, sharedKeyword]);
 
+  const run = async () => {
+    const name = form.product.trim();
+    if (!name || stage || !restored) return;
     setError("");
+    setStage("판매 전략을 확인하고 있습니다.");
     try {
-      const [plan, perf, ab] = await Promise.all([
-        post("/campaign/plan", { product_name: product, channels: ["instagram_reels", "tiktok", "naver_shopping_ad"], budget_krw: budget, duration_days: 30, goal: "sales" }),
-        post("/performance/analyze", { metrics: DEMO_METRICS, min_roas: 2.0 }),
-        post("/ab-test/evaluate", { name: "크리에이티브 테스트", test_type: "creative", primary_metric: "ctr", variants: DEMO_VARIANTS }),
-      ]);
-      setCampaignPlan(plan);
-      setPerfResult(perf);
-      setAbResult(ab);
-      setActiveSection("campaign");
+      const content = await resultFor(name);
+      const price = digits(form.price) || content?.info.price || 0;
+      if (price && !digits(form.price)) set({ price: String(price) });
+      const facts = { product_name: name, usps: content?.info.usps || [], specs: content?.info.specs || {}, price };
+      const strategy = content?.strategy || await post("/content/strategy", facts);
+      const body = { ...facts, plan: strategy.plan, unit_cost: digits(form.cost), fee_pct: Number(form.fee) || 0, budget_krw: digits(form.budget) };
+      setStage("광고 문구와 4주 실행안을 쓰고 있습니다.");
+      const playbook = await post("/marketing/playbook", body);
+      setResult({ product: name, ...playbook });
+      if (result?.product !== name) setRows([BLANK_ROW]);
+      setStage("블로그 글을 쓰고 있습니다. 다른 결과는 먼저 볼 수 있습니다.");
+      const blog = await post("/marketing/blog", body);
+      setResult({ product: name, ...playbook, blog });
     } catch {
-      setError("마케팅 분석을 불러오지 못했습니다. 서버가 켜져 있는지 확인하고 다시 시도하세요.");
+      setError("마케팅 자료를 만들지 못했습니다. 서버가 켜져 있는지 확인하고 다시 시도하세요.");
     }
-    setLoading(false);
+    setStage("");
   };
 
-  const hasResult = campaignPlan || perfResult || abResult;
-
-  const sections = [
-    { key: "campaign", label: "캠페인 계획" },
-    { key: "performance", label: "성과 분석" },
-    { key: "abtest", label: "A/B 테스트" },
-    { key: "optimize", label: "최적화 제안" },
-  ];
-
-  const roasColor = (v: number) => v >= 3 ? "var(--green)" : v >= 1 ? "var(--yellow)" : "var(--red)";
+  const money = result?.economics;
+  const blogText = result?.blog ? [result.blog.title, ...result.blog.sections.map((s: any) => `${s.title}\n\n${s.body}`)].join("\n\n\n") : "";
+  const tabs = { ads: "광고 문구", weeks: "4주 실행안", blog: "블로그 글", money: "손익 계산", check: "성과 점검" };
+  const box = (label: string, value: string, note?: ReactNode) => (
+    <div className="card"><h2>{label}</h2><div className="value">{value}</div>{note && <div style={{ fontSize: 12, lineHeight: 1.6, ...muted }}>{note}</div>}</div>
+  );
 
   return (
     <div>
       <div style={{ marginBottom: 20 }}>
-        <div style={{ fontSize: 11, color: "var(--text-tertiary)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6 }}>Marketing Automation</div>
-        <h2 style={{ fontSize: 20, marginBottom: 4, fontWeight: 700, letterSpacing: "-0.03em" }}>마케팅 자동화</h2>
-        <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 0 }}>
-          제품명과 예산을 입력하면 캠페인 계획을 세웁니다. 성과 분석, A/B 테스트, 최적화 제안은 예시 화면입니다.
-        </p>
+        <h2 style={{ fontSize: 20, marginBottom: 4, fontWeight: 700 }}>마케팅</h2>
+        <p style={{ fontSize: 13, margin: 0, ...muted }}>제품 콘텐츠의 판매 전략으로 바로 쓸 광고 문구, 블로그 글, 4주 실행안을 만들고 광고비를 얼마까지 써도 되는지 계산합니다.</p>
       </div>
 
-      {/* Input */}
-      <div className="card" style={{ marginBottom: 20 }}>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr auto auto", gap: 8, alignItems: "flex-end" }}>
-          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
-            <span style={{ color: "var(--text-secondary)" }}>제품명</span>
-            <input placeholder="예: 무선 블루투스 이어폰" value={product} onChange={(e) => setProduct(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && runAll()} style={{ fontSize: 15, padding: "10px 14px" }} />
-          </label>
-          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
-            <span style={{ color: "var(--text-secondary)" }}>월 예산 (원)</span>
-            <input type="number" value={budget} onChange={(e) => setBudget(+e.target.value)} style={{ width: 160, padding: "10px 14px" }} />
-          </label>
-          <button onClick={runAll} disabled={loading} style={{ padding: "10px 24px", fontSize: 15 }}>
-            {loading ? "분석 중..." : "마케팅 분석"}
-          </button>
+      <form className="card" style={{ marginBottom: 20 }} onSubmit={(e) => { e.preventDefault(); run(); }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10, alignItems: "end" }}>
+          <Field label="제품명" value={form.product} onChange={(product) => set({ product })} placeholder="예: 스테인리스 텀블러" />
+          <Field label="판매가 (원)" value={form.price} onChange={(price) => set({ price })} placeholder="예: 24900" />
+          <Field label="개당 원가+배송비 (원)" value={form.cost} onChange={(cost) => set({ cost })} placeholder="예: 9000" />
+          <Field label="판매 수수료 (%)" value={form.fee} onChange={(fee) => set({ fee })} />
+          <Field label="한 달 광고비 (원)" value={form.budget} onChange={(budget) => set({ budget })} />
+          <button type="submit" disabled={!!stage || !restored || !form.product.trim()} style={{ padding: "11px 20px", fontSize: 15 }}>{stage ? "만드는 중..." : "마케팅 자료 만들기"}</button>
         </div>
-      </div>
+        {stage && <p role="status" style={{ margin: "12px 0 0", fontSize: 13, ...muted }}>{stage}</p>}
+        {error && <p role="alert" style={{ margin: "12px 0 0", fontSize: 13, color: "var(--red)" }}>{error}</p>}
+        {saveFailed && <p role="alert" style={{ margin: "12px 0 0", fontSize: 13, color: "var(--red)" }}>브라우저에 저장하지 못했습니다. 새로고침하면 결과가 사라질 수 있습니다.</p>}
+      </form>
 
-      {error && <p role="alert" style={{ color: "var(--red)", fontSize: 13, marginBottom: 20 }}>{error}</p>}
-
-      {hasResult && (
+      {result && (
         <>
-          {/* Section tabs */}
-          <div style={{ display: "flex", gap: 4, marginBottom: 20, borderBottom: "1px solid var(--border)", paddingBottom: 8 }}>
-            {sections.map((s) => (
-              <button key={s.key} onClick={() => setActiveSection(s.key)} style={{
-                background: activeSection === s.key ? "var(--accent)" : "transparent",
-                color: activeSection === s.key ? "#fff" : "var(--text-secondary)",
-                fontSize: 13, padding: "6px 14px", border: "none", borderRadius: 6, cursor: "pointer",
-              }}>
-                {s.label}
-              </button>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 16 }}>
+            {Object.entries(tabs).map(([key, label]) => (
+              <button key={key} type="button" aria-pressed={section === key} onClick={() => setSection(key)} style={{
+                padding: "8px 16px", fontSize: 13, borderRadius: 8, border: "1px solid var(--border)",
+                background: section === key ? "var(--accent)" : "var(--surface-2)", color: section === key ? "#fff" : "var(--text-secondary)",
+              }}>{label}</button>
             ))}
+            <span style={{ fontSize: 13, marginLeft: "auto", ...muted }}>{result.product}</span>
           </div>
 
-          {activeSection !== "campaign" && (
-            <DemoNotice>
-              광고 계정이 연결되어 있지 않아 예시 숫자로 보여주는 화면입니다. 내 제품의 실제 성과나 제안이 아닙니다.
-            </DemoNotice>
-          )}
-
-          {/* === CAMPAIGN PLAN === */}
-          {activeSection === "campaign" && campaignPlan && (
-            <>
-              <div className="grid grid-3" style={{ marginBottom: 16 }}>
-                <div className="card">
-                  <h2>캠페인</h2>
-                  <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>{campaignPlan.plan?.name}</div>
-                  <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>기간: {campaignPlan.plan?.duration_days || 30}일</div>
-                </div>
-                <div className="card">
-                  <h2>일 예산</h2>
-                  <div className="value">{campaignPlan.plan?.daily_budget_krw?.toLocaleString()}원</div>
-                  <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                    총 {campaignPlan.plan?.total_budget_krw?.toLocaleString() || budget.toLocaleString()}원
-                  </div>
-                </div>
-                <div className="card">
-                  <h2>예상 게시물</h2>
-                  <div className="value">{campaignPlan.total_posts}개</div>
-                  <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                    일 평균 {Math.round((campaignPlan.total_posts || 90) / 30)}개
-                  </div>
-                </div>
-              </div>
-
+          {section === "ads" && (
+            <div style={{ display: "grid", gap: 16 }}>
               <div className="grid grid-2">
-                {/* Budget allocation */}
-                <div className="card">
-                  <h2>채널별 예산 배분</h2>
-                  {/* Visual bar */}
-                  <div style={{ display: "flex", height: 32, borderRadius: 6, overflow: "hidden", marginBottom: 16 }}>
-                    {Object.entries(campaignPlan.budget_allocation || {}).map(([ch, d]: [string, any], i) => {
-                      const colors = ["#3b82f6", "#8b5cf6", "#f59e0b", "#22c55e", "#ef4444"];
-                      return (
-                        <div key={ch} style={{ width: `${d.share_pct}%`, background: colors[i % colors.length], display: "flex", alignItems: "center", justifyContent: "center", fontSize: 10, color: "#fff", fontWeight: 600 }}>
-                          {d.share_pct >= 15 ? `${channelLabel[ch] || ch} ${d.share_pct}%` : ""}
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <table>
-                    <thead><tr><th>채널</th><th style={{ textAlign: "right" }}>예산</th><th style={{ textAlign: "right" }}>비중</th><th>과금</th></tr></thead>
-                    <tbody>
-                      {Object.entries(campaignPlan.budget_allocation || {}).map(([ch, d]: [string, any]) => (
-                        <tr key={ch}>
-                          <td><strong>{channelLabel[ch] || ch}</strong></td>
-                          <td style={{ textAlign: "right" }}>{d.budget_krw?.toLocaleString()}원</td>
-                          <td style={{ textAlign: "right" }}>{d.share_pct}%</td>
-                          <td><span className={`badge ${d.cost_model === "organic" ? "badge-green" : "badge-yellow"}`}>{d.cost_model}</span></td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* Content mix */}
-                <div className="card">
-                  <h2>콘텐츠 믹스</h2>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                    {Object.entries(campaignPlan.plan?.content_mix || {}).map(([type, ratio]) => {
-                      const pct = ((ratio as number) * 100);
-                      const labels: Record<string, string> = { video_review: "리뷰 영상", carousel: "캐러셀", story: "스토리", ad: "유료 광고", ugc: "UGC" };
-                      return (
-                        <div key={type}>
-                          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 4 }}>
-                            <span>{labels[type] || type}</span>
-                            <strong>{pct.toFixed(0)}%</strong>
-                          </div>
-                          <div style={{ height: 8, background: "var(--border)", borderRadius: 4 }}>
-                            <div style={{ height: "100%", width: `${pct}%`, background: "var(--accent)", borderRadius: 4 }} />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Posting schedule */}
-                  {campaignPlan.plan?.schedules?.length > 0 && (
-                    <div style={{ marginTop: 20 }}>
-                      <h2>게시 스케줄</h2>
-                      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                        {campaignPlan.plan.schedules.map((s: any, i: number) => (
-                          <div key={i} style={{ display: "flex", justifyContent: "space-between", fontSize: 12, padding: "6px 10px", background: "var(--surface-2)", borderRadius: 6 }}>
-                            <span>{channelLabel[s.channel] || s.channel}</span>
-                            <span style={{ color: "var(--text-secondary)" }}>{s.times?.join(", ")} / {s.frequency}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
+                <Lines title="네이버 검색광고 제목" limit={15} items={result.ads.search_titles} />
+                <Lines title="네이버 검색광고 설명" limit={45} items={result.ads.search_texts} />
               </div>
-            </>
-          )}
-
-          {/* === PERFORMANCE === */}
-          {activeSection === "performance" && perfResult && (
-            <>
-              {/* KPI summary */}
-              <div className="grid grid-4" style={{ marginBottom: 16 }}>
-                {[
-                  { label: "총 노출", value: perfResult.analysis?.summary?.total_impressions?.toLocaleString(), sub: "" },
-                  { label: "총 클릭", value: perfResult.analysis?.summary?.total_clicks?.toLocaleString(), sub: `CTR ${((perfResult.analysis?.summary?.overall_ctr || 0) * 100).toFixed(2)}%` },
-                  { label: "총 전환", value: perfResult.analysis?.summary?.total_conversions, sub: `CVR ${((perfResult.analysis?.summary?.overall_cvr || 0) * 100).toFixed(2)}%` },
-                  { label: "ROAS", value: `${perfResult.analysis?.summary?.overall_roas?.toFixed(1)}x`, color: roasColor(perfResult.analysis?.summary?.overall_roas || 0) },
-                ].map((kpi) => (
-                  <div className="card" key={kpi.label}>
-                    <h2>{kpi.label}</h2>
-                    <div className="value" style={{ color: (kpi as any).color }}>{kpi.value}</div>
-                    {kpi.sub && <div className="change up">{kpi.sub}</div>}
+              <div className="grid grid-3">
+                {result.ads.social.map((ad: any) => (
+                  <div className="card" key={ad.angle}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                      <h2 style={{ margin: 0 }}>SNS 광고 · {ad.angle}</h2><CopyButton text={`${ad.text}\n\n${ad.headline}`} />
+                    </div>
+                    <p style={{ fontSize: 14, lineHeight: 1.7, whiteSpace: "pre-wrap" }}>{ad.text}</p>
+                    <p style={{ fontSize: 16, fontWeight: 700 }}>{ad.headline}</p>
+                    <p style={{ fontSize: 12, margin: 0, ...muted }}>어울리는 이미지: {ad.image}</p>
                   </div>
                 ))}
               </div>
-
-              {/* Revenue breakdown */}
-              <div className="grid grid-2">
-                <div className="card">
-                  <h2>채널별 성과 비교</h2>
-                  <table>
-                    <thead><tr><th>채널</th><th style={{ textAlign: "right" }}>노출</th><th style={{ textAlign: "right" }}>클릭</th><th style={{ textAlign: "right" }}>전환</th><th style={{ textAlign: "right" }}>매출</th><th style={{ textAlign: "right" }}>ROAS</th></tr></thead>
-                    <tbody>
-                      {Object.entries(perfResult.analysis?.by_channel || {}).map(([ch, d]: [string, any]) => (
-                        <tr key={ch}>
-                          <td><strong>{channelLabel[ch] || ch}</strong></td>
-                          <td style={{ textAlign: "right" }}>{d.impressions?.toLocaleString()}</td>
-                          <td style={{ textAlign: "right" }}>{d.clicks?.toLocaleString()}</td>
-                          <td style={{ textAlign: "right" }}>{d.conversions}</td>
-                          <td style={{ textAlign: "right" }}>{d.revenue_krw?.toLocaleString()}원</td>
-                          <td style={{ textAlign: "right" }}>
-                            {d.roas > 0 ? <span className={`badge ${d.roas >= 3 ? "badge-green" : d.roas >= 1 ? "badge-yellow" : "badge-red"}`}>{d.roas?.toFixed(1)}x</span> : <span className="badge badge-green">무료</span>}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                <div className="card">
-                  <h2>채널별 매출 비중</h2>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                    {Object.entries(perfResult.analysis?.by_channel || {}).sort(([,a]: any, [,b]: any) => b.revenue_krw - a.revenue_krw).map(([ch, d]: [string, any]) => {
-                      const totalRev = perfResult.analysis?.summary?.total_revenue_krw || 1;
-                      const pct = (d.revenue_krw / totalRev * 100);
-                      return (
-                        <div key={ch}>
-                          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 4 }}>
-                            <span>{channelLabel[ch] || ch}</span>
-                            <span><strong>{d.revenue_krw?.toLocaleString()}원</strong> ({pct.toFixed(1)}%)</span>
-                          </div>
-                          <div style={{ height: 8, background: "var(--border)", borderRadius: 4 }}>
-                            <div style={{ height: "100%", width: `${pct}%`, background: pct > 30 ? "var(--green)" : "var(--accent)", borderRadius: 4 }} />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <div style={{ marginTop: 16, padding: 12, background: "var(--surface-2)", borderRadius: 8, fontSize: 13 }}>
-                    <strong>총 매출:</strong> {perfResult.analysis?.summary?.total_revenue_krw?.toLocaleString()}원 /
-                    <strong> 총 비용:</strong> {perfResult.analysis?.summary?.total_cost_krw?.toLocaleString()}원
-                  </div>
-                </div>
-              </div>
-            </>
+            </div>
           )}
 
-          {/* === A/B TEST === */}
-          {activeSection === "abtest" && abResult && (
-            <>
-              {/* Test status */}
-              <div className="card" style={{ marginBottom: 16 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <h2 style={{ margin: 0 }}>크리에이티브 A/B 테스트</h2>
-                  <span className={`badge ${abResult.status === "concluded" ? "badge-green" : "badge-yellow"}`}>
-                    {abResult.status === "concluded" ? "완료" : "진행 중"}
-                  </span>
+          {section === "weeks" && (
+            <div className="grid grid-2">
+              {result.weeks.map((w: any) => (
+                <div className="card" key={w.week}>
+                  <h2>{w.week}주차 · {w.title}</h2>
+                  <p style={{ fontSize: 14, margin: "0 0 10px" }}>{w.goal}</p>
+                  <ol style={{ margin: 0, paddingLeft: 20, fontSize: 14, lineHeight: 1.8 }}>{w.tasks.map((t: string) => <li key={t}>{t}</li>)}</ol>
+                  <p style={{ fontSize: 13, lineHeight: 1.7, margin: "12px 0 0", ...muted }}>
+                    광고비: {w.budget_krw ? won(w.budget_krw) : "쓰지 않기"}<br />다음 주로 넘어가는 기준: {w.done_when}
+                  </p>
                 </div>
-              </div>
+              ))}
+            </div>
+          )}
 
-              {/* Variant cards */}
-              <div className="grid grid-3" style={{ marginBottom: 16 }}>
-                {abResult.variants?.map((v: any) => (
-                  <div className="card" key={v.id} style={{ border: v.is_winner ? "2px solid var(--green)" : undefined }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <h2 style={{ margin: 0 }}>변형 {v.id}</h2>
-                      {v.is_winner && <span className="badge badge-green">승자</span>}
-                    </div>
-                    <div style={{ fontSize: 13, color: "var(--text-secondary)", marginBottom: 12 }}>{v.name}</div>
-                    <div style={{ fontSize: 36, fontWeight: 700, color: v.is_winner ? "var(--green)" : undefined, marginBottom: 8 }}>
-                      {((v.metric_value || 0) * 100).toFixed(2)}%
-                    </div>
-                    <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                      {v.impressions?.toLocaleString()} 노출
-                    </div>
-                    {/* Relative bar */}
-                    <div style={{ height: 6, background: "var(--border)", borderRadius: 3, marginTop: 8 }}>
-                      <div style={{
-                        height: "100%", borderRadius: 3,
-                        width: `${Math.min((v.metric_value || 0) / 0.06 * 100, 100)}%`,
-                        background: v.is_winner ? "var(--green)" : "var(--accent)",
-                      }} />
-                    </div>
-                  </div>
+          {section === "blog" && (result.blog ? (
+            <div className="card">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "start", gap: 12 }}>
+                <div style={{ fontSize: 22, fontWeight: 800, lineHeight: 1.4 }}>{result.blog.title}</div><CopyButton text={blogText} label="전체 복사" />
+              </div>
+              <p style={{ fontSize: 12, ...muted }}>{blogText.length.toLocaleString()}자 · 중간중간 직접 찍은 사진을 넣고, 겪은 이야기를 한두 문장 더하면 좋습니다.</p>
+              <div style={{ maxWidth: 680 }}>
+                {result.blog.sections.map((s: any) => (
+                  <section key={s.title}>
+                    <h3 style={{ fontSize: 17, margin: "28px 0 10px" }}>{s.title}</h3>
+                    <p style={{ fontSize: 15, lineHeight: 1.9, whiteSpace: "pre-wrap", margin: 0 }}>{s.body}</p>
+                  </section>
                 ))}
               </div>
+            </div>
+          ) : <div className="card" style={{ fontSize: 14, ...muted }}>{stage || "블로그 글이 없습니다. 다시 만들어 주세요."}</div>)}
 
-              {/* Test summary */}
-              <div className="card">
-                <h2>테스트 결론</h2>
-                <div className="grid grid-4">
-                  <div>
-                    <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>승자</div>
-                    <div style={{ fontSize: 20, fontWeight: 700 }}>변형 {abResult.winner}</div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>신뢰도</div>
-                    <div style={{ fontSize: 20, fontWeight: 700, color: (abResult.winner_confidence || 0) >= 0.95 ? "var(--green)" : "var(--yellow)" }}>
-                      {((abResult.winner_confidence || 0) * 100).toFixed(0)}%
-                    </div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>성과 개선</div>
-                    <div style={{ fontSize: 20, fontWeight: 700, color: "var(--green)" }}>+{abResult.lift_pct}%</div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>자동 적용</div>
-                    <div style={{ fontSize: 20 }}>
-                      <span className={`badge ${abResult.auto_apply ? "badge-green" : "badge-yellow"}`}>
-                        {abResult.auto_apply ? "활성" : "비활성"}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </>
-          )}
-
-          {/* === OPTIMIZATION === */}
-          {activeSection === "optimize" && (
-            <>
-              {/* Optimization actions from performance API */}
-              {perfResult?.optimization_actions?.length > 0 ? (
-                <div className="card" style={{ marginBottom: 16 }}>
-                  <h2>최적화 액션 ({perfResult.optimization_actions.length}개)</h2>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                    {perfResult.optimization_actions.map((a: any, i: number) => (
-                      <div key={i} style={{ display: "flex", gap: 12, padding: 12, background: "var(--surface-2)", borderRadius: 8 }}>
-                        <div style={{ fontSize: 20 }}>
-                          {a.type === "increase_budget" ? "📈" : a.type === "decrease_budget" ? "📉" : a.type === "pause" ? "⏸️" : "🔧"}
-                        </div>
-                        <div style={{ flex: 1 }}>
-                          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-                            <strong style={{ fontSize: 13 }}>{channelLabel[a.channel] || a.channel}</strong>
-                            <span className={`badge ${a.priority === "high" ? "badge-red" : a.priority === "medium" ? "badge-yellow" : "badge-green"}`}>
-                              {a.priority}
-                            </span>
-                          </div>
-                          <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>{a.reason}</div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+          {section === "money" && (!money ? (
+            <div className="card" style={{ fontSize: 14 }}>판매가와 원가를 넣고 다시 만들면, 광고비를 얼마까지 써도 되는지 계산해 드립니다.</div>
+          ) : (
+            <div style={{ display: "grid", gap: 16 }}>
+              {!money.has_cost && <p role="status" style={{ fontSize: 13, margin: 0, color: "var(--yellow)" }}>원가가 비어 있어 실제보다 많이 남는 것으로 나옵니다. 원가와 배송비를 꼭 넣어 주세요.</p>}
+              {money.margin <= 0 ? (
+                <div className="card" style={{ fontSize: 15, color: "var(--red)" }}>한 개 팔 때마다 {won(-money.margin)} 손해입니다. 광고하기 전에 가격이나 원가부터 조정해야 합니다.</div>
               ) : (
-                <div className="card" style={{ marginBottom: 16 }}>
-                  <h2>최적화 제안</h2>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                    {[
-                      { icon: "📈", channel: "릴스/틱톡", action: "오가닉 콘텐츠 비중 확대", reason: "ROAS 무한대 — 비용 없이 높은 전환 달성 중", priority: "high" },
-                      { icon: "🎯", channel: "네이버 쇼핑광고", action: "CPC 입찰가 최적화", reason: `ROAS ${(1620000/405000).toFixed(1)}x — 광고비 대비 양호한 성과`, priority: "medium" },
-                      { icon: "⚠️", channel: "FB 광고", action: "타겟팅 재검토 필요", reason: `ROAS ${(810000/300000).toFixed(1)}x — 최소 기준(2.0x) 상회하나 개선 여지`, priority: "medium" },
-                      { icon: "🔄", channel: "전체", action: "A/B 테스트 승자(UGC) 전 채널 적용", reason: "UGC 스타일이 CTR 25% 개선 — 모든 채널에 확대 적용 권장", priority: "high" },
-                    ].map((item, i) => (
-                      <div key={i} style={{ display: "flex", gap: 12, padding: 12, background: "var(--surface-2)", borderRadius: 8 }}>
-                        <div style={{ fontSize: 20 }}>{item.icon}</div>
-                        <div style={{ flex: 1 }}>
-                          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-                            <strong style={{ fontSize: 13 }}>{item.channel}: {item.action}</strong>
-                            <span className={`badge ${item.priority === "high" ? "badge-red" : "badge-yellow"}`}>{item.priority}</span>
-                          </div>
-                          <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>{item.reason}</div>
-                        </div>
-                      </div>
-                    ))}
+                <>
+                  <div className="grid grid-3">
+                    {box("한 개 팔면 남는 돈", won(money.margin), `판매가 ${won(money.price)} − 원가 ${won(money.unit_cost)} − 수수료 ${won(money.fee)}`)}
+                    {box("광고비를 되찾는 주문 수", `${money.break_even_orders.toLocaleString()}건`, "한 달 광고비를 모두 썼을 때 손해가 나지 않는 주문 수")}
+                    {box("손해가 아닌 광고 수익률", `${money.break_even_roas}%`, "광고 화면의 ROAS가 이 숫자를 넘어야 남습니다")}
                   </div>
-                </div>
+                  <div className="card">
+                    <h2>클릭 한 번에 낼 수 있는 최대 금액</h2>
+                    <table><thead><tr><th>100명이 들어와서</th><th>최대 클릭 비용</th></tr></thead>
+                      <tbody>{money.clicks.map((c: any) => <tr key={c.rate_pct}><td>{c.rate_pct}명이 살 때</td><td><strong>{won(c.max_cpc)}</strong></td></tr>)}</tbody></table>
+                    <p style={{ fontSize: 12, margin: "12px 0 0", lineHeight: 1.6, ...muted }}>몇 명이 살지는 가정입니다. 광고를 시작하면 &quot;성과 점검&quot;에 실제 숫자를 넣어 확인하세요. 반품과 부가세는 빠져 있습니다.</p>
+                  </div>
+                </>
               )}
+            </div>
+          ))}
 
-              {/* Budget reallocation suggestion */}
-              <div className="card">
-                <h2>예산 재배분 제안</h2>
-                <p style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 16 }}>
-                  성과 데이터 기반 다음 달 예산 최적 배분안
-                </p>
-                <table>
-                  <thead>
-                    <tr><th>채널</th><th style={{ textAlign: "right" }}>현재 비중</th><th style={{ textAlign: "center" }}></th><th style={{ textAlign: "right" }}>제안 비중</th><th style={{ textAlign: "right" }}>제안 예산</th></tr>
-                  </thead>
-                  <tbody>
-                    {[
-                      { ch: "instagram_reels", current: 40, suggest: 45 },
-                      { ch: "tiktok", current: 35, suggest: 35 },
-                      { ch: "naver_shopping_ad", current: 25, suggest: 15 },
-                      { ch: "kakao_moment", current: 0, suggest: 5 },
-                    ].map((row) => (
-                      <tr key={row.ch}>
-                        <td><strong>{channelLabel[row.ch] || row.ch}</strong></td>
-                        <td style={{ textAlign: "right" }}>{row.current}%</td>
-                        <td style={{ textAlign: "center", color: row.suggest > row.current ? "var(--green)" : row.suggest < row.current ? "var(--red)" : "var(--text-secondary)" }}>
-                          {row.suggest > row.current ? "▲" : row.suggest < row.current ? "▼" : "—"}
-                        </td>
-                        <td style={{ textAlign: "right" }}><strong>{row.suggest}%</strong></td>
-                        <td style={{ textAlign: "right" }}>{Math.round(budget * row.suggest / 100).toLocaleString()}원</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
+          {section === "check" && (
+            <div className="card">
+              <h2>내 광고, 계속할까요?</h2>
+              <p style={{ fontSize: 13, margin: "0 0 14px", ...muted }}>광고 관리 화면에 나온 숫자를 옮겨 적으면 다음에 할 일을 알려 드립니다.</p>
+              {rows.map((row, i) => {
+                const change = (changes: Partial<Row>) => setRows(rows.map((old, j) => (j === i ? { ...old, ...changes } : old)));
+                const result = verdict(row, money?.has_cost ? money.margin : 0);
+                const [views, clicks, orders, spend] = [row.views, row.clicks, row.orders, row.spend].map(digits);
+                return (
+                  <div key={i} style={{ padding: "14px 0", borderTop: "1px solid var(--border)" }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(110px, 1fr))", gap: 8, alignItems: "end" }}>
+                      <Field label="광고 이름" value={row.name} onChange={(name) => change({ name })} placeholder="예: 영상 A" />
+                      <Field label="노출" value={row.views} onChange={(v) => change({ views: v })} />
+                      <Field label="클릭" value={row.clicks} onChange={(v) => change({ clicks: v })} />
+                      <Field label="주문" value={row.orders} onChange={(v) => change({ orders: v })} />
+                      <Field label="쓴 광고비" value={row.spend} onChange={(v) => change({ spend: v })} />
+                      <button type="button" aria-label={`광고 ${i + 1} 삭제`} disabled={rows.length === 1} onClick={() => setRows(rows.filter((_, j) => j !== i))} style={{ fontSize: 12, padding: "10px" }}>삭제</button>
+                    </div>
+                    <p style={{ fontSize: 14, margin: "10px 0 0", color: result.color }}>{result.text}</p>
+                    {clicks > 0 && (
+                      <p style={{ fontSize: 12, margin: "4px 0 0", ...muted }}>
+                        {[views > 0 && `클릭률 ${(clicks / views * 100).toFixed(2)}%`, `구매율 ${(orders / clicks * 100).toFixed(1)}%`, spend > 0 && `클릭당 ${won(spend / clicks)}`, spend > 0 && orders > 0 && `주문당 광고비 ${won(spend / orders)}`].filter(Boolean).join(" · ")}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+              <button type="button" onClick={() => setRows([...rows, BLANK_ROW])} style={{ fontSize: 13, padding: "8px 14px", marginTop: 8 }}>+ 광고 추가</button>
+            </div>
           )}
         </>
       )}

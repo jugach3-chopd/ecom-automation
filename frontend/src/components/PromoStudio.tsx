@@ -4,6 +4,7 @@ import { type ChangeEvent, type Ref, useEffect, useRef, useState } from "react";
 import { load, loadAll, remove, save } from "@/lib/browserStore";
 import { downloadFile, downloadZip, drawSquare, pngBytes, safeName, textBytes } from "@/lib/exportFiles";
 import { ImportError } from "@/lib/importFiles";
+import { resultFor } from "@/lib/contentResult";
 import {
   ADDED_SCENE, blankResult, MAX_PHOTOS, readExport, restoreFiles,
   type ImageFiles, type ImageJob, type ImageState, type Result, type SavedPhoto, type Status, type Text,
@@ -22,7 +23,7 @@ const PLATFORMS: Record<string, string> = {
 };
 
 const VIDEO_TYPES: Record<string, string> = {
-  product_review: "제품 리뷰", tutorial: "사용법", lifestyle: "라이프스타일", ugc_style: "UGC",
+  pain: "불편 공감형", proof: "확인 시연형", guide: "고르는 법", product_review: "제품 리뷰", tutorial: "사용법", lifestyle: "라이프스타일", ugc_style: "UGC",
 };
 
 const TIP_LABELS: Record<string, string> = {
@@ -30,7 +31,7 @@ const TIP_LABELS: Record<string, string> = {
   cta: "행동 유도", posting_frequency: "게시 빈도", trend_cycle: "트렌드",
 };
 
-const SOURCES: Record<string, string> = { gemini: "Gemini", openai: "GPT", pollinations: "무료 AI" };
+const SOURCES: Record<string, string> = { notes: "전문 자료", gemini: "Gemini", openai: "GPT", pollinations: "무료 AI" };
 
 async function post(path: string, body: unknown) {
   const res = await fetch(`/api/v1${path}`, {
@@ -541,11 +542,17 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
       mark("trend", "error");
     }
 
-    const body = {
-      product_name: name, keywords: name.split(/\s+/), trend_titles: titles,
-      usps: usps.split(",").map((u) => u.trim()).filter(Boolean),
-      price: Number(price.replace(/\D/g, "")) || 0,
+    // The detail page's strategy is used when there is one, so that both tell the buyer the same thing.
+    const content = await resultFor(name);
+    const facts = {
+      product_name: name,
+      usps: usps.trim() ? usps.split(",").map((u) => u.trim()).filter(Boolean) : content?.info.usps || [],
+      price: Number(price.replace(/\D/g, "")) || content?.info.price || 0,
+      specs: content?.info.specs || {},
     };
+    const strategy = content?.strategy || await post("/content/strategy", facts).catch(() => null);
+    if (!current()) return;
+    const body = { ...facts, trend_titles: titles, plan: strategy?.plan };
 
     // Alternate so the first script and first carousel both appear early.
     const made = { video: 0, image: 0 };
@@ -690,7 +697,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
       <div style={{ marginBottom: 20 }}>
         <h2 style={{ fontSize: 20, marginBottom: 4, fontWeight: 700 }}>홍보 콘텐츠 생성</h2>
         <p style={{ fontSize: 13, margin: 0, ...muted }}>
-          유튜브에서 실제로 조회수가 높은 영상을 조사해 영상 대본, 이미지 캐러셀, 캡션을 만듭니다.
+          제품 콘텐츠의 판매 전략과 조회수가 높은 실제 영상을 바탕으로 영상 대본, 이미지 캐러셀, 캡션을 만듭니다. 세 가지는 서로 다른 방향이라 반응을 비교할 수 있습니다.
         </p>
       </div>
 

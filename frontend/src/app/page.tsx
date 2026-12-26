@@ -31,7 +31,7 @@ const tabConfig: { key: TabKey; label: string; icon: string; desc: string }[] = 
   { key: "sourcing", label: "소싱/마진", icon: "◎", desc: "원가·마진 시뮬레이션" },
   { key: "content", label: "제품 콘텐츠", icon: "▣", desc: "상세페이지·카피" },
   { key: "promo", label: "홍보 콘텐츠", icon: "◆", desc: "SNS·영상 콘텐츠" },
-  { key: "marketing", label: "마케팅", icon: "▲", desc: "캠페인·광고 자동화" },
+  { key: "marketing", label: "마케팅", icon: "▲", desc: "광고 문구·실행안·손익" },
   { key: "schedule", label: "수집 스케줄", icon: "◇", desc: "자동 수집 관리" },
 ];
 
@@ -262,7 +262,7 @@ export default function Home() {
           <div className="grid grid-3" style={{ marginTop: 20 }}>
             {[
               { key: "promo" as TabKey, icon: "◆", label: "홍보 콘텐츠", desc: "SNS, 블로그, 영상 스크립트" },
-              { key: "marketing" as TabKey, icon: "▲", label: "마케팅 자동화", desc: "캠페인, 광고 최적화" },
+              { key: "marketing" as TabKey, icon: "▲", label: "마케팅", desc: "광고 문구, 4주 실행안, 손익 계산" },
               { key: "schedule" as TabKey, icon: "◇", label: "수집 스케줄", desc: "자동 데이터 수집 관리" },
             ].map((item) => (
               <div key={item.key} className="card" style={{ cursor: "pointer", textAlign: "center", padding: "32px 24px" }} onClick={() => setTab(item.key)}>

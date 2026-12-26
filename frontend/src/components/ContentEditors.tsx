@@ -17,7 +17,8 @@ export const tidyPage = (page: any) => {
   const keep = (section: any, fields: string[]) =>
     ({ items: (section?.items || []).filter((item: any) => fields.every((f) => item[f]?.trim())) });
   return {
-    ...page, usp_3: keep(page.usp_3, ["title"]), scenario: keep(page.scenario, ["text"]), qa: keep(page.qa, ["question", "answer"]),
+    ...page, empathy: { ...page.empathy, ...keep(page.empathy, ["text"]) }, checklist: keep(page.checklist, ["title"]), howto: keep(page.howto, ["title"]),
+    usp_3: keep(page.usp_3, ["title"]), scenario: keep(page.scenario, ["text"]), qa: keep(page.qa, ["question", "answer"]),
     spec: keep(page.spec, ["name", "value"]), certification: keep(page.certification, ["text"]), review_highlight: keep(page.review_highlight, ["text"]), bundle: keep(page.bundle, ["name"]),
     comparison: { ...page.comparison, ...keep(page.comparison, ["feature", "ours", "theirs"]) },
   };
@@ -83,6 +84,9 @@ export function SeoEditor({ copy, onChange, reset }: EditorProps) {
 // The same limits are in detail_page_generator.py.
 const SECTIONS: Record<string, { title: string; item: string; max: number; blank: Record<string, string>; hint?: string }> = {
   usp_3: { title: "핵심 장점", item: "장점", max: 6, blank: { title: "", desc: "" } },
+  empathy: { title: "고객의 불편", item: "불편", max: 6, blank: { text: "" }, hint: "고객이 속으로 하는 말로 쓰면 좋습니다." },
+  checklist: { title: "사기 전에 확인할 것", item: "기준", max: 6, blank: { title: "", desc: "" } },
+  howto: { title: "오래 쓰는 방법", item: "방법", max: 6, blank: { title: "", desc: "" } },
   scenario: { title: "이런 분께 추천합니다", item: "추천", max: 8, blank: { text: "" } },
   qa: { title: "자주 묻는 질문", item: "질문", max: 10, blank: { question: "", answer: "" } },
   spec: { title: "상품 정보", item: "정보", max: 30, blank: { name: "", value: "" }, hint: "위쪽 입력칸의 상품 정보도 함께 바뀝니다. 판매 카피의 상세 설명에 적힌 내용은 따로 고쳐 주세요." },
@@ -150,6 +154,13 @@ export function PageEditor({ page, onChange, reset, sections, labels }: {
     </>);
   };
 
+  const titleAndText = (x: any, change: (changes: any) => void, focus: boolean, label: string) => (
+    <div style={{ ...column, gap: 6 }}>
+      <EditField label={label} autoFocus={focus} value={x.title} onChange={(title) => change({ title })} />
+      <EditField label="설명" rows={3} value={x.desc} onChange={(desc) => change({ desc })} />
+    </div>
+  );
+
   const arranged = inOrder(sections, page.order);
   const moveSection = (from: number, to: number) => {
     const order = [...arranged];
@@ -175,12 +186,15 @@ export function PageEditor({ page, onChange, reset, sections, labels }: {
         <EditField label="큰 제목" value={page.hero.headline} onChange={(headline) => set("hero", { headline })} />
         <EditField label="설명" value={page.hero.sub_headline} onChange={(sub_headline) => set("hero", { sub_headline })} />
       </>)}
-      {itemGroup("usp_3", (u, change, focus, label) => (
-        <div style={{ display: "grid", gridTemplateColumns: "2fr 3fr", gap: 8 }}>
-          <EditField label={label} autoFocus={focus} value={u.title} onChange={(title) => change({ title })} />
-          <EditField label="설명" value={u.desc} onChange={(desc) => change({ desc })} />
-        </div>
+      {itemGroup("empathy", (p, change, focus, label) => (
+        <EditField label={label} autoFocus={focus} value={p.text} onChange={(text) => change({ text })} />
       ))}
+      {page.empathy?.items?.length > 0 && (
+        <EditField label="제품으로 이어 주는 말" value={page.empathy.closing || ""} onChange={(closing) => set("empathy", { closing })} />
+      )}
+      {itemGroup("usp_3", titleAndText)}
+      {itemGroup("checklist", titleAndText)}
+      {itemGroup("howto", titleAndText)}
       {itemGroup("scenario", (s, change, focus, label) => (
         <EditField label={label} autoFocus={focus} value={s.text} onChange={(text) => change({ text })} />
       ))}

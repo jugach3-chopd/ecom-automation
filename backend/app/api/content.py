@@ -7,6 +7,7 @@ from app.services.thumbnail_generator import ThumbnailSpec, generate_thumbnail_v
 from app.services.detail_page_generator import DetailPageRequest, generate_detail_page as build_detail_page
 from app.services.ai_copywriter import CopyRequest, generate_copy as write_copy
 from app.services.ai_image_gen import generate_product_image, get_provider_status
+from app.services.strategy import plan_strategy
 from app.services.product_identity import describe_product, detect_category
 
 router = APIRouter(prefix="/content", tags=["content"])
@@ -106,6 +107,7 @@ async def generate_detail_page(data: dict):
         price=data.get("price", 0),
         original_price=data.get("original_price", 0),
         images=data.get("images", []),
+        highlights=data.get("highlights", []),
     ), data.get("copy_data", {}))
 
 
@@ -120,5 +122,12 @@ async def generate_copy(data: dict):
         specs=data.get("specs", {}),
         price=data.get("price", 0),
         improve=data.get("improve", [])[:5],
+        plan=data.get("plan"),
     ))
     return {"copy": copy, "category": _category(data, name), "has_facts": bool(data.get("usps") or data.get("specs"))}
+
+
+@router.post("/strategy")
+async def make_strategy(data: dict):
+    """Real search terms and the selling strategy that the copy, promotion and marketing share."""
+    return await plan_strategy(_product_name(data), data.get("usps", []), data.get("specs", {}), data.get("price", 0))

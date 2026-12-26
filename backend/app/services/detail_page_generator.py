@@ -7,14 +7,8 @@ specs come from the seller, never from a template, because made-up ones would be
 from dataclasses import dataclass, field
 from html import escape
 
-CATEGORY_TEMPLATES: dict[str, list[str]] = {
-    "fashion": ["hero", "scenario", "spec", "comparison", "review_highlight", "cta"],
-    "electronics": ["hero", "usp_3", "spec", "comparison", "certification", "review_highlight", "qa", "cta"],
-    "food": ["hero", "usp_3", "certification", "review_highlight", "bundle", "cta"],
-    "beauty": ["hero", "usp_3", "scenario", "certification", "review_highlight", "comparison", "cta"],
-    "home": ["hero", "usp_3", "spec", "scenario", "review_highlight", "bundle", "cta"],
-    "general": ["hero", "usp_3", "spec", "review_highlight", "cta"],
-}
+# The order in which a buyer is persuaded: "that is me", why this one, proof, does it fit, last doubts.
+ORDER = ["hero", "empathy", "usp_3", "review_highlight", "certification", "comparison", "spec", "scenario", "checklist", "howto", "bundle", "qa", "cta"]
 
 
 @dataclass
@@ -31,13 +25,14 @@ class DetailPageRequest:
     price: int = 0
     original_price: int = 0
     images: list[str] = field(default_factory=list)
+    highlights: list[str] = field(default_factory=list)  # the seller's own facts, repeated next to the price
 
 
 # Sections only the seller can fill in.
 SELLER_SECTIONS = ("spec", "certification", "review_highlight", "comparison", "bundle")
 
 # The same limits are in ContentEditors.tsx.
-MAX_ITEMS = {"usp_3": 6, "scenario": 8, "qa": 10, "certification": 6, "review_highlight": 6, "bundle": 10, "comparison": 8, "spec": 30}
+MAX_ITEMS = {"empathy": 6, "checklist": 6, "howto": 6, "usp_3": 6, "scenario": 8, "qa": 10, "certification": 6, "review_highlight": 6, "bundle": 10, "comparison": 8, "spec": 30}
 
 HERO_GRADIENTS = {
     "electronics": "linear-gradient(135deg, #0f0c29, #302b63, #24243e)",
@@ -48,56 +43,77 @@ HERO_GRADIENTS = {
     "general": "linear-gradient(135deg, #334155, #64748b)",
 }
 
+ACCENTS = {"electronics": "#302b63", "fashion": "#2c3e50", "food": "#b3441a", "beauty": "#a3506a", "home": "#3f6654", "general": "#334155"}
+
 CSS = """
 <style>
-  .detail-page { max-width: 860px; margin: 0 auto; font-family: 'Pretendard', sans-serif; color: #333; word-break: keep-all; }
-  .detail-page h2, .detail-page h3, .detail-page th { color: inherit; }
-  .detail-page th { font-size: 14px; letter-spacing: normal; text-transform: none; }
+  .detail-page { max-width: 860px; margin: 0 auto; font-family: 'Pretendard', 'Noto Sans KR', sans-serif; color: #222; background: #fff; word-break: keep-all; line-height: 1.7; }
+  .detail-page * { box-sizing: border-box; letter-spacing: -0.02em; }
+  .detail-page h2, .detail-page h3, .detail-page h4, .detail-page th { color: inherit; text-transform: none; }
+  .detail-page h2 { font-size: 28px; font-weight: 800; line-height: 1.4; margin: 0 0 32px; text-align: center; }
+  .detail-page p { margin: 0; }
   .detail-page tr:hover td { background: none; }
-  .hero { position: relative; text-align: center; }
-  .usp { padding: 60px 20px; background: #f8f9fa; }
-  .usp-grid { display: grid; gap: 30px; text-align: center; }
-  .usp-item img { width: 64px; height: 64px; }
-  .usp-item h3 { font-size: 18px; margin: 12px 0 6px; }
-  .usp-item p { font-size: 14px; color: #666; }
-  .spec { padding: 40px 20px; }
-  .spec-table { width: 100%; border-collapse: collapse; }
-  .spec-table th, .spec-table td { padding: 12px 16px; border-bottom: 1px solid #eee; font-size: 14px; }
-  .spec-table th { background: #f8f9fa; text-align: left; width: 30%; }
-  .scenario { padding: 60px 20px; background: #f8f9fa; }
-  .scenario-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; }
-  .scenario-item { text-align: center; }
-  .scenario-item img { width: 100%; border-radius: 12px; }
-  .comparison { padding: 40px 20px; }
-  .compare-table { width: 100%; border-collapse: collapse; text-align: center; }
-  .compare-table th, .compare-table td { text-align: center; padding: 12px; border: 1px solid #eee; }
-  .compare-table .ours { color: #22c55e; font-weight: 700; }
-  .compare-table .theirs { color: #999; }
-  .reviews { padding: 60px 20px; background: #f8f9fa; }
-  .review-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
-  .review-card { background: #fff; padding: 20px; border-radius: 12px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
-  .review-card .stars { color: #FFB800; }
-  .cert { padding: 40px 20px; text-align: center; }
-  .cert-badges { display: flex; flex-wrap: wrap; gap: 24px; justify-content: center; }
-  .cert-badge { display: flex; flex-direction: column; align-items: center; gap: 8px; }
-  .cert-badge .badge-icon { width: 48px; height: 48px; background: #f0f0f0; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 20px; }
-  .cert-badge span { font-size: 13px; color: #666; }
-  .bundle { padding: 40px 20px; }
-  .bundle-items { display: flex; flex-wrap: wrap; gap: 16px; }
-  .qa { padding: 40px 20px; }
-  .qa-item { margin-bottom: 16px; }
-  .qa-item h4 { color: #333; font-size: 15px; }
-  .qa-item p { color: #666; font-size: 14px; margin-top: 4px; }
-  .cta { padding: 60px 20px; text-align: center; background: linear-gradient(135deg, #667eea, #764ba2); color: #fff; }
-  .cta-price .original { text-decoration: line-through; color: rgba(255,255,255,0.6); margin-right: 8px; }
-  .cta-price .sale { font-size: 36px; font-weight: 800; }
-  .urgency { margin-top: 12px; font-size: 14px; color: #FFB800; }
+  .detail-page section { padding: 72px 28px; }
+  .detail-page .tint { background: #f7f7f5; }
+  .detail-page .eyebrow { font-size: 14px; font-weight: 800; color: var(--point); margin-bottom: 10px; }
+  .detail-page .hero { padding: 0; text-align: center; color: #fff; }
+  .detail-page .hero img { width: 100%; display: block; }
+  .detail-page .hero-text { padding: 48px 28px 56px; }
+  .detail-page .hero h1 { font-size: 36px; font-weight: 900; line-height: 1.35; color: #fff; margin: 0 0 14px; }
+  .detail-page .hero p { font-size: 18px; color: rgba(255,255,255,0.92); }
+  .detail-page .worry { max-width: 560px; margin: 0 auto 12px; background: #fff; border-radius: 14px; padding: 18px 22px; font-size: 17px; font-weight: 600; }
+  .detail-page .turn { margin-top: 36px; text-align: center; font-size: 21px; font-weight: 800; color: var(--point); }
+  .detail-page .point { padding: 0 0 64px; }
+  .detail-page .point:last-child { padding-bottom: 0; }
+  .detail-page .point-text { max-width: 600px; margin: 0 auto; text-align: center; }
+  .detail-page .point h3 { font-size: 27px; font-weight: 800; line-height: 1.4; margin: 0 0 16px; }
+  .detail-page .point p { font-size: 17px; color: #444; }
+  .detail-page .point img { width: 100%; border-radius: 16px; margin-top: 28px; display: block; }
+  .detail-page .rows { max-width: 640px; margin: 0 auto; }
+  .detail-page .row { display: flex; gap: 18px; padding: 22px 0; border-top: 1px solid #e3e3df; }
+  .detail-page .row:last-child { border-bottom: 1px solid #e3e3df; }
+  .detail-page .row-no { flex: 0 0 34px; height: 34px; border-radius: 50%; background: var(--point); color: #fff; font-weight: 800; font-size: 15px; display: flex; align-items: center; justify-content: center; }
+  .detail-page .row h4 { font-size: 18px; font-weight: 800; margin: 2px 0 6px; }
+  .detail-page .row p { font-size: 16px; color: #555; }
+  .detail-page .fit { max-width: 560px; margin: 0 auto; font-size: 17px; font-weight: 600; }
+  .detail-page .fit div { padding: 14px 0; border-bottom: 1px solid #e3e3df; }
+  .detail-page .fit b { color: var(--point); margin-right: 10px; }
+  .detail-page table { width: 100%; border-collapse: collapse; }
+  .detail-page th, .detail-page td { padding: 16px; border-bottom: 1px solid #e3e3df; font-size: 16px; }
+  .detail-page .spec-table { border-top: 2px solid #222; }
+  .detail-page .spec-table th { background: #f7f7f5; text-align: left; width: 32%; font-weight: 700; }
+  .detail-page .compare-table th, .detail-page .compare-table td { text-align: center; }
+  .detail-page .compare-table .ours { color: var(--point); font-weight: 800; background: #f7f7f5; }
+  .detail-page .compare-table .theirs { color: #767676; }
+  .detail-page .review-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+  .detail-page .review-card { background: #fff; padding: 24px; border-radius: 14px; font-size: 16px; }
+  .detail-page .stars { color: #E8A100; margin-bottom: 8px; }
+  .detail-page .reviewer { font-size: 14px; color: #767676; }
+  .detail-page .cert-badges, .detail-page .bundle-items { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; }
+  .detail-page .cert-badge, .detail-page .bundle-item { flex: 0 1 190px; border: 1px solid #ddd; border-radius: 14px; padding: 22px 16px; text-align: center; font-size: 16px; font-weight: 700; }
+  .detail-page .cert-badge small, .detail-page .bundle-item small { display: block; font-size: 14px; font-weight: 400; color: #666; }
+  .detail-page .qa-item { max-width: 640px; margin: 0 auto; padding: 22px 0; border-bottom: 1px solid #e3e3df; }
+  .detail-page .qa-item h4 { font-size: 18px; font-weight: 800; margin: 0 0 8px; }
+  .detail-page .qa-item p { color: #555; font-size: 16px; }
+  .detail-page .cta { text-align: center; color: #fff; }
+  .detail-page .cta h2 { margin-bottom: 18px; }
+  .detail-page .cta ul { list-style: none; padding: 0; margin: 0 0 24px; font-size: 17px; }
+  .detail-page .cta .original { text-decoration: line-through; color: rgba(255,255,255,0.75); margin-right: 10px; }
+  .detail-page .cta .sale { font-size: 38px; font-weight: 900; }
+  @media (max-width: 520px) {
+    .detail-page h2, .detail-page .point h3 { font-size: 23px; }
+    .detail-page .hero h1 { font-size: 28px; }
+    .detail-page section { padding: 52px 20px; }
+    .detail-page section.hero { padding: 0; }
+  }
 </style>
 """
 
 
-def _card(content: str, style: str = "") -> str:
-    return f'<div style="background:#f8f9fa;border-radius:12px;padding:24px;text-align:center;{style}">{content}</div>'
+def _rows(items: list[dict]) -> str:
+    return '<div class="rows">' + "".join(
+        f'<div class="row"><div class="row-no">{i}</div><div><h4>{escape(x["title"])}</h4><p>{escape(x.get("desc", ""))}</p></div></div>' for i, x in enumerate(items, 1)
+    ) + "</div>"
 
 
 def _render_sections(req: DetailPageRequest, copy: dict[str, dict]) -> dict[str, str]:
@@ -107,28 +123,34 @@ def _render_sections(req: DetailPageRequest, copy: dict[str, dict]) -> dict[str,
 
     hero = copy.get("hero", {})
     gradient = HERO_GRADIENTS.get(req.category_type, HERO_GRADIENTS["general"])
-    image = (
-        f'<img src="{escape(req.images[0])}" alt="{name}" style="width:100%;max-width:520px;border-radius:16px;margin:0 auto 32px;display:block;"/>'
-        if req.images else ""
-    )
+    image = f'<img src="{escape(req.images[0])}" alt="{name}"/>' if req.images else ""
     headline = escape(hero.get("headline") or req.product_name)
-    label = f'<p style="font-size:14px;color:rgba(255,255,255,0.8);margin:0 0 8px;">{name}</p>' if headline != name else ""
+    label = f'<p style="font-size:15px;margin-bottom:10px">{name}</p>' if headline != name else ""
     out["hero"] = (
-        f'<section class="hero" style="background:{gradient};padding:56px 32px;">{image}{label}'
-        f'<h1 style="font-size:30px;font-weight:800;color:#fff;margin:0 0 10px;">{headline}</h1>'
-        f'<p style="font-size:16px;color:rgba(255,255,255,0.9);margin:0;">{escape(hero.get("sub_headline", ""))}</p></section>'
+        f'<section class="hero" style="background:{gradient}">{image}<div class="hero-text">{label}<h1>{headline}</h1>'
+        f'<p>{escape(hero.get("sub_headline", ""))}</p></div></section>'
     )
+
+    empathy = copy.get("empathy", {})
+    if empathy.get("items"):
+        items = "".join(f'<div class="worry">{escape(p["text"])}</div>' for p in empathy["items"][:MAX_ITEMS["empathy"]])
+        closing = f'<p class="turn">{escape(empathy["closing"])}</p>' if empathy.get("closing") else ""
+        out["empathy"] = f'<section class="empathy tint"><h2>혹시 이런 적 있으셨나요?</h2>{items}{closing}</section>'
 
     usps = copy.get("usp_3", {}).get("items") or [{"title": u, "desc": ""} for u in req.usps]
     if usps:
-        usps = usps[:MAX_ITEMS["usp_3"]]
-        columns = 2 if len(usps) in (2, 4) else min(len(usps), 3)
+        # The first picture is at the top already. Each of the others is shown once.
+        pictures = req.images[1:]
         items = "".join(
-            f'<div class="usp-item"><div style="font-size:22px;font-weight:800;color:#6366f1;">{i:02d}</div>'
-            f'<h3>{escape(u["title"])}</h3><p>{escape(u.get("desc", ""))}</p></div>'
-            for i, u in enumerate(usps, 1)
+            f'<div class="point"><div class="point-text"><div class="eyebrow">POINT {i}</div><h3>{escape(u["title"])}</h3><p>{escape(u.get("desc", ""))}</p></div>'
+            + (f'<img src="{escape(pictures[i - 1])}" alt="{name}"/>' if i <= len(pictures) else "") + "</div>"
+            for i, u in enumerate(usps[:MAX_ITEMS["usp_3"]], 1)
         )
-        out["usp_3"] = f'<section class="usp"><div class="usp-grid" style="grid-template-columns:repeat({columns},1fr);">{items}</div></section>'
+        out["usp_3"] = f'<section class="usp">{items}</section>'
+
+    for section, title, tint in (("checklist", "사기 전에 꼭 확인하세요", " tint"), ("howto", "오래 쓰는 방법", "")):
+        if found := copy.get(section, {}).get("items", []):
+            out[section] = f'<section class="{section}{tint}"><h2>{title}</h2>{_rows(found[:MAX_ITEMS[section]])}</section>'
 
     # An edited table replaces the specs of the request, even when every row was removed.
     specs = [(s["name"], s["value"]) for s in copy["spec"]["items"][:MAX_ITEMS["spec"]]] if "spec" in copy else list(req.specs.items())
@@ -138,8 +160,8 @@ def _render_sections(req: DetailPageRequest, copy: dict[str, dict]) -> dict[str,
 
     scenarios = req.scenarios or copy.get("scenario", {}).get("items", [])
     if scenarios:
-        items = "".join(_card(f'<p style="margin:0;font-size:15px;font-weight:600;color:#333">{escape(s["text"])}</p>', "background:#fff;") for s in scenarios[:MAX_ITEMS["scenario"]])
-        out["scenario"] = f'<section class="scenario"><h2>이런 분께 추천합니다</h2><div class="scenario-grid">{items}</div></section>'
+        items = "".join(f'<div><b>✓</b>{escape(s["text"])}</div>' for s in scenarios[:MAX_ITEMS["scenario"]])
+        out["scenario"] = f'<section class="scenario"><h2>이런 분께 추천합니다</h2><div class="fit">{items}</div></section>'
 
     comparison = req.comparison or copy.get("comparison", {}).get("items", [])[:MAX_ITEMS["comparison"]]
     if comparison:
@@ -159,9 +181,7 @@ def _render_sections(req: DetailPageRequest, copy: dict[str, dict]) -> dict[str,
     certifications = [{"text": c} for c in req.certifications] or seller_items("certification")
     if certifications:
         badges = "".join(
-            f'<div class="cert-badge"><div class="badge-icon">✅</div><span>{escape(c["text"])}'
-            f'{"<br/>" + escape(c["number"]) if c.get("number") else ""}</span></div>'
-            for c in certifications
+            f'<div class="cert-badge">{escape(c["text"])}{"<small>" + escape(c["number"]) + "</small>" if c.get("number") else ""}</div>' for c in certifications
         )
         out["certification"] = f'<section class="cert"><h2>인증 현황</h2><div class="cert-badges">{badges}</div></section>'
 
@@ -176,40 +196,38 @@ def _render_sections(req: DetailPageRequest, copy: dict[str, dict]) -> dict[str,
             + "</div>"
             for r in reviews
         )
-        out["review_highlight"] = f'<section class="reviews"><h2>구매자 리뷰</h2><div class="review-grid">{items}</div></section>'
+        out["review_highlight"] = f'<section class="reviews tint"><h2>구매자 리뷰</h2><div class="review-grid">{items}</div></section>'
 
     bundle = req.bundle_items or seller_items("bundle")
     if bundle:
-        items = "".join(
-            _card(f'📦<p style="font-weight:600;margin:8px 0 2px">{escape(b["name"])}</p><span style="color:#666;font-size:13px">{escape(b.get("qty", ""))}</span>', "flex:1 1 140px;")
-            for b in bundle
-        )
+        items = "".join(f'<div class="bundle-item">{escape(b["name"])}<small>{escape(b.get("qty", ""))}</small></div>' for b in bundle)
         out["bundle"] = f'<section class="bundle"><h2>구성품 안내</h2><div class="bundle-items">{items}</div></section>'
 
     qa = copy.get("qa", {}).get("items", [])
     if qa:
-        items = "".join(f'<div class="qa-item"><h4>Q. {escape(q["question"])}</h4><p>A. {escape(q["answer"])}</p></div>' for q in qa[:MAX_ITEMS["qa"]])
+        items = "".join(f'<div class="qa-item"><h4>Q. {escape(q["question"])}</h4><p>{escape(q["answer"])}</p></div>' for q in qa[:MAX_ITEMS["qa"]])
         out["qa"] = f'<section class="qa"><h2>자주 묻는 질문</h2><div class="qa-list">{items}</div></section>'
 
     price = ""
     if req.price:
         original = f'<span class="original">{req.original_price:,}원</span>' if req.original_price > req.price else ""
-        price = f'<div class="cta-price">{original}<span class="sale">{req.price:,}원</span></div>'
-    out["cta"] = f'<section class="cta"><h2>{escape(copy.get("cta", {}).get("headline") or req.product_name)}</h2>{price}</section>'
+        price = f'<div>{original}<span class="sale">{req.price:,}원</span></div>'
+    # Only the seller's own facts are repeated at the end.
+    points = "".join(f"<li>✓ {escape(u)}</li>" for u in req.highlights[:4])
+    out["cta"] = f'<section class="cta" style="background:{gradient}"><h2>{escape(copy.get("cta", {}).get("headline") or req.product_name)}</h2>{"<ul>" + points + "</ul>" if points else ""}{price}</section>'
     return out
 
 
 def generate_detail_page(req: DetailPageRequest, copy: dict[str, dict]) -> dict:
     """Assemble the page, and say which sections are waiting for the seller's own facts."""
     rendered = _render_sections(req, copy)
-    order = CATEGORY_TEMPLATES.get(req.category_type, CATEGORY_TEMPLATES["general"])
-    extra = [s for s in rendered if s not in order]
-    sections = [s for s in [*order[:-1], *extra, order[-1]] if s in rendered]
+    sections = [s for s in ORDER if s in rendered]
     chosen = copy.get("order")
     if isinstance(chosen, list):
         # The seller's order. The top and the buy button stay in place, and sections added since then come last.
         middle = [s for s in sections if s not in ("hero", "cta")]
         middle.sort(key=lambda s: chosen.index(s) if s in chosen else len(chosen))
         sections = ["hero", *middle, "cta"]
-    html = CSS + '<div class="detail-page">\n' + "\n".join(rendered[s] for s in sections) + "\n</div>"
+    accent = ACCENTS.get(req.category_type, ACCENTS["general"])
+    html = CSS + f'<div class="detail-page" style="--point:{accent}">\n' + "\n".join(rendered[s] for s in sections) + "\n</div>"
     return {"html": html, "sections": sections, "missing": [s for s in SELLER_SECTIONS if s not in rendered]}
