@@ -1,6 +1,7 @@
 "use client";
 
 import { type ChangeEvent, useEffect, useRef, useState } from "react";
+import { load, save } from "@/lib/browserStore";
 
 interface PromoStudioProps {
   sharedKeyword?: string;
@@ -12,7 +13,7 @@ type ImageJob = { role: string; prompt: string };
 type Text = Record<string, string>;
 type Edit = { text: Text; edited: boolean; onEdit: (value: Text) => void; onReset: () => void };
 type Field = { key: string; label: string; rows?: number; numeric?: boolean };
-type Photo = { id: string; name: string; url: string };
+type Photo = { id: string; name: string; url: string; file: Blob };
 
 const PLATFORMS: Record<string, string> = {
   instagram_reels: "Instagram Reels", youtube_shorts: "YouTube Shorts", tiktok: "TikTok",
@@ -40,6 +41,9 @@ async function post(path: string, body: unknown) {
 const VARIANTS = 3;
 const MAX_PHOTOS = 10;
 const ADDED_SCENE = 1000;
+// Change the version when the saved shape changes, so old data is not restored into new code.
+const STATE_KEY = "promo-state-v1";
+const PHOTOS_KEY = "promo-photos-v1";
 const BLANK_SCENE = { duration_sec: 3 };
 
 // Photos stay in the browser. Decoding first rejects formats it cannot show, such as HEIC.
@@ -49,7 +53,7 @@ async function readPhoto(file: File): Promise<Photo | null> {
     const img = new Image();
     img.src = url;
     await img.decode();
-    return { id: url, name: file.name, url };
+    return { id: `${Date.now()}-${Math.random()}`, name: file.name, url, file };
   } catch {
     URL.revokeObjectURL(url);
     return null;
@@ -280,7 +284,10 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const [videoIdx, setVideoIdx] = useState(0);
   const [imageIdx, setImageIdx] = useState(0);
   const runId = useRef(0);
-  const runName = useRef("");
+  const [resultName, setResultName] = useState("");
+  const [restored, setRestored] = useState(false);
+  const [interrupted, setInterrupted] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
 
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [photoError, setPhotoError] = useState("");
@@ -303,6 +310,52 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     photosRef.current.forEach((p) => URL.revokeObjectURL(p.url));
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([load<any>(STATE_KEY), load<Omit<Photo, "url">[]>(PHOTOS_KEY)]).then(([saved, savedPhotos]) => {
+      if (cancelled) return;
+      if (savedPhotos) setPhotos(savedPhotos.map((p) => ({ ...p, url: URL.createObjectURL(p.file) })));
+      if (!saved) return;
+      // A keyword newly sent from another tab wins over the saved product name.
+      if (!sharedKeyword || sharedKeyword === saved.sharedKeyword) setProduct(saved.product);
+      setPlatform(saved.platform); setUsps(saved.usps); setPrice(saved.price); setSection(saved.section);
+      setTrends(saved.trends); setVideos(saved.videos); setCarousels(saved.carousels); setImageJobs(saved.imageJobs);
+      setVideoIdx(saved.videoIdx); setImageIdx(saved.imageIdx); setResultName(saved.resultName);
+      setChoices(saved.choices); setEdits(saved.edits); setOrders(saved.orders); setBeforeRemoval(saved.beforeRemoval);
+      nextScene.current = saved.nextScene;
+
+      // Requests do not survive leaving the page, so nothing restored can still be loading.
+      const settle = (value: Status, done: boolean): Status => (value === "loading" ? (done ? "done" : "error") : value);
+      setInterrupted(saved.interrupted || Object.values(saved.status).includes("loading"));
+      setStatus({
+        trend: settle(saved.status.trend, !!saved.trends),
+        video: settle(saved.status.video, saved.videos.length > 0),
+        image: settle(saved.status.image, saved.carousels.length > 0),
+      });
+      setImages(Object.fromEntries(Object.entries(saved.images as Record<string, ImageState>)
+        .map(([role, image]) => [role, { ...image, status: settle(image.status, false) }])));
+    }).catch(() => {
+      if (!cancelled) setSaveFailed(true);
+    }).finally(() => {
+      if (!cancelled) setRestored(true);
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!restored) return;
+    save(STATE_KEY, {
+      sharedKeyword, product, platform, usps, price, section, trends, videos, carousels, imageJobs, images, status,
+      videoIdx, imageIdx, resultName, interrupted, choices, edits, orders, beforeRemoval, nextScene: nextScene.current,
+    }).then(() => setSaveFailed(false), () => setSaveFailed(true));
+  }, [restored, sharedKeyword, product, platform, usps, price, section, trends, videos, carousels, imageJobs, images, status,
+    videoIdx, imageIdx, resultName, interrupted, choices, edits, orders, beforeRemoval]);
+
+  useEffect(() => {
+    if (!restored) return;
+    save(PHOTOS_KEY, photos.map(({ id, name, file }) => ({ id, name, file }))).catch(() => setSaveFailed(true));
+  }, [restored, photos]);
+
   const addPhotos = async (files: File[]) => {
     const room = MAX_PHOTOS - photos.length;
     const picked = files.slice(0, room);
@@ -322,7 +375,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
 
   const renderImages = async (jobs: ImageJob[], name: string) => {
     const run = runId.current;
-    setImages(Object.fromEntries(jobs.map((j) => [j.role, { status: "loading" as Status }])));
+    setImages((prev) => ({ ...prev, ...Object.fromEntries(jobs.map((j) => [j.role, { status: "loading" as Status }])) }));
     for (const job of jobs) {
       let result: ImageState = { status: "error" };
       try {
@@ -338,9 +391,9 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
 
   const generateAll = async () => {
     const name = product.trim();
-    if (!name || busy) return;
+    if (!name || busy || !restored) return;
     const run = ++runId.current;
-    runName.current = name;
+    setResultName(name); setInterrupted(false);
     const current = () => run === runId.current;
     const mark = (key: string, value: Status) => setStatus((prev) => ({ ...prev, [key]: value }));
 
@@ -394,6 +447,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     mark("image", made.image ? "done" : "error");
   };
 
+  const missingImages = imageJobs.filter((job) => images[job.role]?.status !== "done");
   const started = Object.values(status).some((s) => s !== "idle");
   const video = videos[videoIdx];
   const carousel = carousels[imageIdx];
@@ -463,11 +517,11 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
               {Object.entries(PLATFORMS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
           </label>
-          <button onClick={generateAll} disabled={busy || !product.trim()}>{busy ? "생성 중..." : "콘텐츠 생성"}</button>
+          <button onClick={generateAll} disabled={busy || !restored || !product.trim()}>{busy ? "생성 중..." : "콘텐츠 생성"}</button>
         </div>
         <div style={{ marginTop: 16, paddingTop: 12, borderTop: "1px solid var(--border)", fontSize: 13 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-            <button type="button" onClick={() => fileInput.current?.click()} disabled={photos.length >= MAX_PHOTOS}
+            <button type="button" onClick={() => fileInput.current?.click()} disabled={!restored || photos.length >= MAX_PHOTOS}
               style={{ fontSize: 13, padding: "6px 14px", background: "var(--surface-2)", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
               제품 사진 추가
             </button>
@@ -494,8 +548,19 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
       {started && (
         <>
           <p style={{ fontSize: 13, margin: "0 0 16px", ...muted }}>
+            {resultName && <strong>{resultName} 결과입니다. </strong>}
             AI가 쓴 문구와 이미지는 실제 제품과 다를 수 있습니다. 게시하기 전에 기능 설명이 사실인지 확인하세요.
           </p>
+          {interrupted && (
+            <p role="status" style={{ fontSize: 13, margin: "0 0 16px" }}>
+              생성 중에 페이지를 벗어나 그때까지 만든 것만 남아 있습니다. 전부 만들려면 다시 생성해 주세요. 지금 내용은 새 결과로 바뀝니다.
+            </p>
+          )}
+          {saveFailed && (
+            <p role="alert" style={{ fontSize: 13, margin: "0 0 16px" }}>
+              브라우저에 저장하지 못했습니다. 새로고침하면 내용이 사라질 수 있으니 필요한 문구는 복사해 두세요.
+            </p>
+          )}
           <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 20, borderBottom: "1px solid var(--border)", paddingBottom: 8 }}>
             {[["video", "영상 대본"], ["image", "이미지 캐러셀"], ["trend", "트렌드 분석"], ["caption", "캡션/해시태그"]].map(([key, label]) => (
               <button key={key} onClick={() => setSection(key)} style={{
@@ -559,9 +624,9 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
                       AI 이미지 {Object.values(images).filter((i) => i.status !== "loading").length}/{Object.keys(images).length}장 완료. 무료 한도 때문에 장당 약 50초 걸립니다.
                     </p>
                   )}
-                  {imageJobs.length > 0 && Object.keys(images).length === 0 && (
+                  {missingImages.length > 0 && !Object.values(images).some((i) => i.status === "loading") && (
                     <div style={{ marginBottom: 12 }}>
-                      <button onClick={() => renderImages(imageJobs, runName.current)} style={{ fontSize: 13, padding: "6px 14px" }}>AI 이미지도 만들기</button>
+                      <button onClick={() => renderImages(missingImages, resultName)} style={{ fontSize: 13, padding: "6px 14px" }}>{missingImages.length === imageJobs.length ? "AI 이미지 만들기" : `못 만든 AI 이미지 ${missingImages.length}장 만들기`}</button>
                     </div>
                   )}
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 16 }}>
