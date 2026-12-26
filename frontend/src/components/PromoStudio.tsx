@@ -1,7 +1,7 @@
 "use client";
 
 import { type ChangeEvent, useEffect, useRef, useState } from "react";
-import { load, save } from "@/lib/browserStore";
+import { load, loadAll, remove, save } from "@/lib/browserStore";
 
 interface PromoStudioProps {
   sharedKeyword?: string;
@@ -42,8 +42,51 @@ const VARIANTS = 3;
 const MAX_PHOTOS = 10;
 const ADDED_SCENE = 1000;
 // Change the version when the saved shape changes, so old data is not restored into new code.
-const STATE_KEY = "promo-state-v1";
-const PHOTOS_KEY = "promo-photos-v1";
+const RESULT_KEY = "promo-result-v2:";
+const PHOTOS_KEY = "promo-result-photos-v2:";
+const CURRENT_KEY = "promo-current-v2";
+// The first saved version kept a single result under these keys.
+const OLD_STATE_KEY = "promo-state-v1";
+const OLD_PHOTOS_KEY = "promo-photos-v1";
+
+type SavedPhoto = Omit<Photo, "url">;
+type SavedItem = { id: string; name: string; createdAt: number };
+
+const newId = () => `${Date.now()}-${Math.random()}`;
+
+const blankResult = () => ({
+  createdAt: Date.now(), product: "", platform: "instagram_reels", usps: "", price: "", section: "video",
+  trends: null as any, videos: [] as any[], carousels: [] as any[], imageJobs: [] as ImageJob[],
+  images: {} as Record<string, ImageState>,
+  status: { trend: "idle", video: "idle", image: "idle" } as Record<string, Status>,
+  videoIdx: 0, imageIdx: 0, resultName: "", interrupted: false,
+  choices: {} as Record<string, string>, edits: {} as Record<string, Text>,
+  orders: {} as Record<number, number[]>, beforeRemoval: {} as Record<number, number[]>, nextScene: ADDED_SCENE,
+});
+type Result = ReturnType<typeof blankResult>;
+
+const nameOf = (result: { resultName: string; product: string }) => result.resultName || result.product.trim();
+
+async function moveOldResult() {
+  const old = await load<Result>(OLD_STATE_KEY);
+  if (!old) return;
+  const id = newId();
+  await save(RESULT_KEY + id, { ...old, createdAt: Date.now() });
+  await save(PHOTOS_KEY + id, (await load(OLD_PHOTOS_KEY)) || []);
+  await save(CURRENT_KEY, { id });
+  await remove(OLD_STATE_KEY, OLD_PHOTOS_KEY);
+}
+
+// Shared, because React runs mount effects twice in development.
+let moved: Promise<void> | undefined;
+
+async function loadSaved() {
+  await (moved ??= moveOldResult());
+  const [rows, current] = await Promise.all([loadAll<Result>(RESULT_KEY), load<{ id: string; keyword?: string }>(CURRENT_KEY)]);
+  const items = rows.map(({ key, value }) => ({ id: key.slice(RESULT_KEY.length), name: nameOf(value), createdAt: value.createdAt }))
+    .sort((a, b) => b.createdAt - a.createdAt);
+  return { items, current };
+}
 const BLANK_SCENE = { duration_sec: 3 };
 
 // Photos stay in the browser. Decoding first rejects formats it cannot show, such as HEIC.
@@ -53,7 +96,7 @@ async function readPhoto(file: File): Promise<Photo | null> {
     const img = new Image();
     img.src = url;
     await img.decode();
-    return { id: `${Date.now()}-${Math.random()}`, name: file.name, url, file };
+    return { id: newId(), name: file.name, url, file };
   } catch {
     URL.revokeObjectURL(url);
     return null;
@@ -287,6 +330,10 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const [resultName, setResultName] = useState("");
   const [restored, setRestored] = useState(false);
   const [interrupted, setInterrupted] = useState(false);
+  const [resultId, setResultId] = useState("");
+  const [createdAt, setCreatedAt] = useState(0);
+  const [items, setItems] = useState<SavedItem[]>([]);
+  const mounted = useRef(false);
   const [saveFailed, setSaveFailed] = useState(false);
 
   const [photos, setPhotos] = useState<Photo[]>([]);
@@ -301,60 +348,119 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const photosRef = useRef<Photo[]>([]);
   photosRef.current = photos;
 
-  useEffect(() => {
-    if (sharedKeyword && !product) setProduct(sharedKeyword);
-  }, [sharedKeyword]);
-
   useEffect(() => () => {
+    mounted.current = false;
     runId.current += 1;
     photosRef.current.forEach((p) => URL.revokeObjectURL(p.url));
   }, []);
 
+  const show = (id: string, result: Result, savedPhotos: SavedPhoto[]) => {
+    runId.current += 1;
+    photosRef.current.forEach((p) => URL.revokeObjectURL(p.url));
+    setPhotos(savedPhotos.map((p) => ({ ...p, url: URL.createObjectURL(p.file) })));
+    setPhotoError("");
+    setResultId(id); setCreatedAt(result.createdAt);
+    setProduct(result.resultName || result.product); setPlatform(result.platform); setUsps(result.usps); setPrice(result.price); setSection(result.section);
+    setTrends(result.trends); setVideos(result.videos); setCarousels(result.carousels); setImageJobs(result.imageJobs);
+    setVideoIdx(result.videoIdx); setImageIdx(result.imageIdx); setResultName(result.resultName);
+    setChoices(result.choices); setEdits(result.edits); setOrders(result.orders); setBeforeRemoval(result.beforeRemoval);
+    nextScene.current = result.nextScene;
+
+    // Requests do not survive leaving the page, so nothing restored can still be loading.
+    const settle = (value: Status, done: boolean): Status => (value === "loading" ? (done ? "done" : "error") : value);
+    setInterrupted(result.interrupted || Object.values(result.status).includes("loading"));
+    setStatus({
+      trend: settle(result.status.trend, !!result.trends),
+      video: settle(result.status.video, result.videos.length > 0),
+      image: settle(result.status.image, result.carousels.length > 0),
+    });
+    setImages(Object.fromEntries(Object.entries(result.images)
+      .map(([role, image]) => [role, { ...image, status: settle(image.status, false) }])));
+    setRestored(true);
+  };
+
+  const showBlank = (keyword = "") => show(newId(), { ...blankResult(), product: keyword }, []);
+
+  const openResult = async (id: string) => {
+    setRestored(false);
+    try {
+      const [result, savedPhotos] = await Promise.all([load<Result>(RESULT_KEY + id), load<SavedPhoto[]>(PHOTOS_KEY + id)]);
+      if (!mounted.current) return;
+      if (result) show(id, result, savedPhotos || []);
+      else showBlank();
+    } catch {
+      if (!mounted.current) return;
+      setSaveFailed(true);
+      setRestored(true);
+    }
+  };
+
+  const removeResult = async (item: SavedItem) => {
+    if (!window.confirm(`"${item.name || "이름 없음"}" 결과를 삭제할까요? 수정한 문구와 올린 사진도 함께 지워지며 되돌릴 수 없습니다.`)) return;
+    const rest = items.filter((other) => other.id !== item.id);
+    // Stop saving the open result first, so it is not written back after the delete.
+    if (item.id === resultId) setRestored(false);
+    try {
+      await remove(RESULT_KEY + item.id, PHOTOS_KEY + item.id);
+    } catch {
+      setSaveFailed(true);
+      setRestored(true);
+      return;
+    }
+    if (!mounted.current) return;
+    setItems(rest);
+    if (item.id !== resultId) return;
+    if (rest.length > 0) openResult(rest[0].id);
+    else showBlank();
+  };
+
   useEffect(() => {
     let cancelled = false;
-    Promise.all([load<any>(STATE_KEY), load<Omit<Photo, "url">[]>(PHOTOS_KEY)]).then(([saved, savedPhotos]) => {
+    mounted.current = true;
+    loadSaved().then(({ items: found, current }) => {
       if (cancelled) return;
-      if (savedPhotos) setPhotos(savedPhotos.map((p) => ({ ...p, url: URL.createObjectURL(p.file) })));
-      if (!saved) return;
-      // A keyword newly sent from another tab wins over the saved product name.
-      if (!sharedKeyword || sharedKeyword === saved.sharedKeyword) setProduct(saved.product);
-      setPlatform(saved.platform); setUsps(saved.usps); setPrice(saved.price); setSection(saved.section);
-      setTrends(saved.trends); setVideos(saved.videos); setCarousels(saved.carousels); setImageJobs(saved.imageJobs);
-      setVideoIdx(saved.videoIdx); setImageIdx(saved.imageIdx); setResultName(saved.resultName);
-      setChoices(saved.choices); setEdits(saved.edits); setOrders(saved.orders); setBeforeRemoval(saved.beforeRemoval);
-      nextScene.current = saved.nextScene;
-
-      // Requests do not survive leaving the page, so nothing restored can still be loading.
-      const settle = (value: Status, done: boolean): Status => (value === "loading" ? (done ? "done" : "error") : value);
-      setInterrupted(saved.interrupted || Object.values(saved.status).includes("loading"));
-      setStatus({
-        trend: settle(saved.status.trend, !!saved.trends),
-        video: settle(saved.status.video, saved.videos.length > 0),
-        image: settle(saved.status.image, saved.carousels.length > 0),
-      });
-      setImages(Object.fromEntries(Object.entries(saved.images as Record<string, ImageState>)
-        .map(([role, image]) => [role, { ...image, status: settle(image.status, false) }])));
+      setItems(found);
+      // A keyword newly sent from another tab starts its own result.
+      if (sharedKeyword && sharedKeyword !== current?.keyword) showBlank(sharedKeyword);
+      else if (current && found.some((item) => item.id === current.id)) openResult(current.id);
+      else showBlank();
     }).catch(() => {
-      if (!cancelled) setSaveFailed(true);
-    }).finally(() => {
-      if (!cancelled) setRestored(true);
+      if (cancelled) return;
+      setSaveFailed(true);
+      showBlank(sharedKeyword);
     });
     return () => { cancelled = true; };
   }, []);
 
+  // An untouched blank form is not worth keeping.
+  const worthSaving = !!nameOf({ resultName, product }) || photos.length > 0;
+
   useEffect(() => {
     if (!restored) return;
-    save(STATE_KEY, {
-      sharedKeyword, product, platform, usps, price, section, trends, videos, carousels, imageJobs, images, status,
+    const name = nameOf({ resultName, product });
+    setItems((prev) => {
+      const old = prev.find((item) => item.id === resultId);
+      if (!worthSaving) return old ? prev.filter((item) => item !== old) : prev;
+      if (!old) return [{ id: resultId, name, createdAt }, ...prev];
+      return old.name === name ? prev : prev.map((item) => (item === old ? { ...item, name } : item));
+    });
+    const result: Result = {
+      createdAt, product, platform, usps, price, section, trends, videos, carousels, imageJobs, images, status,
       videoIdx, imageIdx, resultName, interrupted, choices, edits, orders, beforeRemoval, nextScene: nextScene.current,
-    }).then(() => setSaveFailed(false), () => setSaveFailed(true));
-  }, [restored, sharedKeyword, product, platform, usps, price, section, trends, videos, carousels, imageJobs, images, status,
+    };
+    (worthSaving ? save(RESULT_KEY + resultId, result) : remove(RESULT_KEY + resultId, PHOTOS_KEY + resultId)).catch(() => setSaveFailed(true));
+  }, [restored, worthSaving, resultId, createdAt, product, platform, usps, price, section, trends, videos, carousels, imageJobs, images, status,
     videoIdx, imageIdx, resultName, interrupted, choices, edits, orders, beforeRemoval]);
 
   useEffect(() => {
     if (!restored) return;
-    save(PHOTOS_KEY, photos.map(({ id, name, file }) => ({ id, name, file }))).catch(() => setSaveFailed(true));
-  }, [restored, photos]);
+    save(CURRENT_KEY, { id: resultId, keyword: sharedKeyword }).catch(() => setSaveFailed(true));
+  }, [restored, resultId, sharedKeyword]);
+
+  useEffect(() => {
+    if (!restored || !worthSaving) return;
+    save(PHOTOS_KEY + resultId, photos.map(({ id, name, file }) => ({ id, name, file }))).catch(() => setSaveFailed(true));
+  }, [restored, worthSaving, resultId, photos]);
 
   const addPhotos = async (files: File[]) => {
     const room = MAX_PHOTOS - photos.length;
@@ -388,12 +494,19 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   };
 
   const busy = Object.values(status).includes("loading");
+  const started = Object.values(status).some((s) => s !== "idle");
+  const locked = !restored || busy || Object.values(images).some((i) => i.status === "loading");
 
   const generateAll = async () => {
     const name = product.trim();
     if (!name || busy || !restored) return;
     const run = ++runId.current;
     setResultName(name); setInterrupted(false);
+    // Keep the finished result and put the new one beside it.
+    if (started) {
+      setResultId(newId());
+      setCreatedAt(Date.now());
+    }
     const current = () => run === runId.current;
     const mark = (key: string, value: Status) => setStatus((prev) => ({ ...prev, [key]: value }));
 
@@ -448,7 +561,6 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   };
 
   const missingImages = imageJobs.filter((job) => images[job.role]?.status !== "done");
-  const started = Object.values(status).some((s) => s !== "idle");
   const video = videos[videoIdx];
   const carousel = carousels[imageIdx];
   const editOf = (key: string, original: Text): Edit => ({
@@ -495,6 +607,35 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
           유튜브에서 실제로 조회수가 높은 영상을 조사해 영상 대본, 이미지 캐러셀, 캡션을 만듭니다.
         </p>
       </div>
+
+      {items.length > 0 && (
+        <div className="card" style={{ marginBottom: 20 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 12 }}>
+            <h2 style={{ margin: 0 }}>저장된 결과 {items.length}개</h2>
+            <button type="button" onClick={() => showBlank()} disabled={locked || !worthSaving} style={{ fontSize: 13, padding: "6px 14px" }}>+ 새 제품</button>
+          </div>
+          <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", gap: 8, flexWrap: "wrap", maxHeight: 180, overflowY: "auto" }}>
+            {items.map((item) => {
+              const open = item.id === resultId;
+              const label = item.name || "이름 없음";
+              return (
+                <li key={item.id} style={{ display: "flex", maxWidth: "100%", borderRadius: 8, overflow: "hidden", border: `1px solid ${open ? "var(--accent)" : "var(--border)"}` }}>
+                  <button type="button" aria-current={open || undefined} onClick={() => !open && openResult(item.id)} disabled={locked && !open}
+                    style={{ minWidth: 0, textAlign: "left", fontSize: 13, padding: "6px 12px", borderRadius: 0, border: "none", background: open ? "var(--accent)" : "var(--surface-2)", color: open ? "#fff" : "var(--text-secondary)" }}>
+                    <span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
+                    <span style={{ display: "block", fontSize: 11, fontWeight: 400 }}>
+                      {new Date(item.createdAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                    </span>
+                  </button>
+                  <button type="button" aria-label={`${label} 결과 삭제`} onClick={() => removeResult(item)} disabled={locked}
+                    style={{ fontSize: 12, padding: "6px 10px", borderRadius: 0, border: "none", background: "var(--surface-2)", color: "var(--text-secondary)" }}>삭제</button>
+                </li>
+              );
+            })}
+          </ul>
+          {restored && locked && <p style={{ fontSize: 12, margin: "10px 0 0", ...muted }}>생성이 끝나면 다른 결과를 열 수 있습니다.</p>}
+        </div>
+      )}
 
       <div className="card" style={{ marginBottom: 20 }}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12, alignItems: "end", fontSize: 13 }}>
@@ -553,7 +694,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
           </p>
           {interrupted && (
             <p role="status" style={{ fontSize: 13, margin: "0 0 16px" }}>
-              생성 중에 페이지를 벗어나 그때까지 만든 것만 남아 있습니다. 전부 만들려면 다시 생성해 주세요. 지금 내용은 새 결과로 바뀝니다.
+              생성 중에 페이지를 벗어나 그때까지 만든 것만 남아 있습니다. 전부 만들려면 다시 생성해 주세요. 지금 내용은 저장된 결과에 그대로 남습니다.
             </p>
           )}
           {saveFailed && (

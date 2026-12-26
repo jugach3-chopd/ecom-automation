@@ -37,3 +37,23 @@ export async function save(key: string, value: unknown): Promise<void> {
     transaction.onabort = () => reject(transaction.error);
   });
 }
+
+export async function loadAll<T>(prefix: string): Promise<{ key: string; value: T }[]> {
+  const objects = (await store("readonly")).objectStore("kv");
+  const range = IDBKeyRange.bound(prefix, `${prefix}\uffff`);
+  const keys = objects.getAllKeys(range);
+  const values = objects.getAll(range);
+  return new Promise((resolve, reject) => {
+    values.onsuccess = () => resolve(values.result.map((value, i) => ({ key: String(keys.result[i]), value })));
+    values.onerror = () => reject(values.error);
+  });
+}
+
+export async function remove(...keys: string[]): Promise<void> {
+  const transaction = await store("readwrite");
+  keys.forEach((key) => transaction.objectStore("kv").delete(key));
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
