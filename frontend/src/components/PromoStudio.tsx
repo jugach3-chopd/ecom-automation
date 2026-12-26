@@ -9,6 +9,7 @@ interface PromoStudioProps {
 type Status = "idle" | "loading" | "done" | "error";
 type ImageState = { status: Status; url?: string };
 type ImageJob = { role: string; prompt: string };
+type SlideText = { headline: string; body: string };
 type Photo = { id: string; name: string; url: string };
 
 const PLATFORMS: Record<string, string> = {
@@ -103,9 +104,11 @@ function VariantTabs({ labels, selected, onSelect }: { labels: string[]; selecte
   );
 }
 
-function Slide({ slide, image, photos, choice, onChoose }: {
-  slide: any; image?: ImageState; photos: Photo[]; choice: string; onChoose: (value: string) => void;
+function Slide({ slide, text, edited, onEdit, onReset, image, photos, choice, onChoose }: {
+  slide: any; text: SlideText; edited: boolean; onEdit: (value: SlideText) => void; onReset: () => void;
+  image?: ImageState; photos: Photo[]; choice: string; onChoose: (value: string) => void;
 }) {
+  const [editing, setEditing] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const [saving, setSaving] = useState(false);
 
@@ -135,9 +138,9 @@ function Slide({ slide, image, photos, choice, onChoose }: {
           <div style={{ position: "absolute", inset: 0, backgroundImage: `url("${image.url}")`, backgroundSize: "cover", backgroundPosition: "center" }} />
         )}
         <div style={{ position: "absolute", inset: 0, background: "linear-gradient(to bottom, rgba(0,0,0,0.72), rgba(0,0,0,0.35) 45%, rgba(0,0,0,0) 75%)" }} />
-        <div style={{ position: "absolute", top: 0, left: 0, right: 0, padding: 20, wordBreak: "keep-all" }}>
-          <div style={{ fontSize: 22, fontWeight: 800, lineHeight: 1.3, marginBottom: 8 }}>{slide.headline}</div>
-          <div style={{ fontSize: 14, lineHeight: 1.5 }}>{slide.body}</div>
+        <div style={{ position: "absolute", top: 0, left: 0, right: 0, padding: 20, wordBreak: "keep-all", overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>
+          <div style={{ fontSize: 22, fontWeight: 800, lineHeight: 1.3, marginBottom: 8 }}>{text.headline}</div>
+          <div style={{ fontSize: 14, lineHeight: 1.5 }}>{text.body}</div>
         </div>
       </div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 6, fontSize: 12, ...muted }}>
@@ -146,10 +149,33 @@ function Slide({ slide, image, photos, choice, onChoose }: {
           {image?.status === "loading" && " · 이미지 생성 중"}
           {image?.status === "error" && " · 이미지 생성 실패"}
         </span>
-        <button onClick={download} disabled={saving || image?.status === "loading"} style={{ fontSize: 12, padding: "4px 10px" }}>
-          {saving ? "저장 중" : "PNG 저장"}
-        </button>
+        <span style={{ display: "flex", gap: 6 }}>
+          <button type="button" aria-expanded={editing} aria-label={`${slide.slide_number}장 문구 수정`} onClick={() => setEditing(!editing)}
+            style={{ fontSize: 12, padding: "4px 10px", background: "var(--surface-2)", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
+            {editing ? "수정 닫기" : "문구 수정"}
+          </button>
+          <button onClick={download} disabled={saving || image?.status === "loading"} style={{ fontSize: 12, padding: "4px 10px" }}>
+            {saving ? "저장 중" : "PNG 저장"}
+          </button>
+        </span>
       </div>
+      {editing && (
+        <div style={{ display: "grid", gap: 6, marginTop: 6, fontSize: 12 }}>
+          <label style={{ display: "grid", gap: 4 }}>
+            <span style={muted}>제목</span>
+            <input value={text.headline} onChange={(e) => onEdit({ ...text, headline: e.target.value })} style={{ width: "100%", fontSize: 13 }} />
+          </label>
+          <label style={{ display: "grid", gap: 4 }}>
+            <span style={muted}>본문</span>
+            <textarea rows={3} value={text.body} onChange={(e) => onEdit({ ...text, body: e.target.value })}
+              style={{ width: "100%", fontSize: 13, resize: "vertical", boxSizing: "border-box" }} />
+          </label>
+          <button type="button" onClick={onReset} disabled={!edited}
+            style={{ justifySelf: "start", fontSize: 12, padding: "4px 10px", background: "transparent", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
+            AI 문구로 되돌리기
+          </button>
+        </div>
+      )}
       {photos.length > 0 && (
         <select aria-label={`${slide.slide_number}장 이미지 선택`} value={choice} onChange={(e) => onChoose(e.target.value)}
           style={{ width: "100%", marginTop: 6, fontSize: 12 }}>
@@ -182,6 +208,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [photoError, setPhotoError] = useState("");
   const [choices, setChoices] = useState<Record<string, string>>({});
+  const [edits, setEdits] = useState<Record<string, SlideText>>({});
   const fileInput = useRef<HTMLInputElement>(null);
   const photosRef = useRef<Photo[]>([]);
   photosRef.current = photos;
@@ -236,7 +263,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     const current = () => run === runId.current;
     const mark = (key: string, value: Status) => setStatus((prev) => ({ ...prev, [key]: value }));
 
-    setTrends(null); setVideos([]); setCarousels([]); setImages({}); setImageJobs([]); setChoices({});
+    setTrends(null); setVideos([]); setCarousels([]); setImages({}); setImageJobs([]); setChoices({}); setEdits({});
     setVideoIdx(0); setImageIdx(0);
     setStatus({ trend: "loading", video: "loading", image: "loading" });
 
@@ -427,6 +454,9 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
                       const chosen = choices[key] === "ai" ? undefined : photos.find((p) => p.id === choices[key]) || photos[i % photos.length];
                       return (
                         <Slide key={key} slide={s} photos={photos} choice={chosen?.id || "ai"}
+                          text={edits[key] || { headline: s.headline, body: s.body }} edited={key in edits}
+                          onEdit={(value) => setEdits((prev) => ({ ...prev, [key]: value }))}
+                          onReset={() => setEdits(({ [key]: _, ...rest }) => rest)}
                           image={chosen ? { status: "done", url: chosen.url } : images[s.image_role]}
                           onChoose={(value) => setChoices((prev) => ({ ...prev, [key]: value }))} />
                       );
