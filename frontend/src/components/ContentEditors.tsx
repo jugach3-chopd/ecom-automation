@@ -99,12 +99,22 @@ export function PageEditor({ page, onChange, reset }: { page: any; onChange: (pa
       if (filled && !confirm(`${name} ${index + 1} 항목을 삭제할까요?`)) return;
       set(section, { items: items.filter((_, i) => i !== index) });
     };
+    const moveItem = (from: number, to: number) => {
+      const next = [...items];
+      [next[from], next[to]] = [next[to], next[from]];
+      setAdded("");
+      set(section, { items: next });
+    };
     return group(`${title} (${items.length}/${max})`, <>
       {items.map((item, i) => (
-        <div key={i} style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
+        <div key={i} style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
+          <div style={{ flex: "1 1 220px", minWidth: 0 }}>
             {fields(item, (changes) => set(section, { items: items.map((old, j) => (j === i ? { ...old, ...changes } : old)) }), added === `${section}-${i}`, `${name} ${i + 1}`)}
           </div>
+          {([["위로", "↑", i - 1], ["아래로", "↓", i + 1]] as const).map(([label, arrow, to]) => (
+            <button key={label} type="button" aria-label={`${name} ${i + 1} ${label} 옮기기`} title={`${label} 옮기기`} disabled={to < 0 || to >= items.length}
+              onClick={() => moveItem(i, to)} style={{ ...small, flexShrink: 0, padding: "9px 10px" }}>{arrow}</button>
+          ))}
           <button type="button" aria-label={`${name} ${i + 1} 삭제`} onClick={() => removeItem(i)} style={{ ...small, flexShrink: 0, padding: "9px 12px" }}>삭제</button>
         </div>
       ))}
@@ -122,7 +132,7 @@ export function PageEditor({ page, onChange, reset }: { page: any; onChange: (pa
         <EditField label="설명" value={page.hero.sub_headline} onChange={(sub_headline) => set("hero", { sub_headline })} />
       </>)}
       {itemGroup("usp_3", (u, change, focus, label) => (
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 8 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "2fr 3fr", gap: 8 }}>
           <EditField label={label} autoFocus={focus} value={u.title} onChange={(title) => change({ title })} />
           <EditField label="설명" value={u.desc} onChange={(desc) => change({ desc })} />
         </div>
