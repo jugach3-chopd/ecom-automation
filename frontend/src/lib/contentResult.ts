@@ -29,6 +29,7 @@ const parseCopy = (raw: any) => {
       hero: { headline: str(page?.hero?.headline), sub_headline: str(page?.hero?.sub_headline) },
       usp_3: items(page?.usp_3, ["title", "desc"]), scenario: items(page?.scenario, ["text"]),
       qa: items(page?.qa, ["question", "answer"]), cta: { headline: str(page?.cta?.headline) },
+      ...(Array.isArray(page?.order) && { order: page.order.slice(0, 20).map(str) }),
     },
   };
 };

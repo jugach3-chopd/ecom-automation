@@ -560,9 +560,9 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   ];
 
   const sectionLabels: Record<string, string> = {
-    hero: "히어로 이미지", usp_3: "핵심 USP", spec: "상품 정보", scenario: "사용 시나리오",
+    hero: "히어로 이미지", usp_3: "핵심 장점", spec: "상품 정보", scenario: "이런 분께 추천합니다",
     comparison: "경쟁 비교", review_highlight: "리뷰", certification: "인증", bundle: "구성품",
-    qa: "Q&A", cta: "구매 유도",
+    qa: "자주 묻는 질문", cta: "구매 유도",
   };
 
   const platformRules: Record<string, { title: number; tags: number; desc: number; tips: string }> = {
@@ -1054,7 +1054,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                   </button>
                 </div>
                 {editing ? (
-                  <PageEditor page={copyResult.copy.page} onChange={(page) => editCopy({ page })} reset={resetOf(["page"])} />
+                  <PageEditor page={copyResult.copy.page} onChange={(page) => editCopy({ page })} reset={resetOf(["page"])} sections={detailSections} labels={sectionLabels} />
                 ) : (
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   {detailSections.map((s, i) => (

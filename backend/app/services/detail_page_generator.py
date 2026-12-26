@@ -185,5 +185,11 @@ def generate_detail_page(req: DetailPageRequest, copy: dict[str, dict]) -> dict:
     order = CATEGORY_TEMPLATES.get(req.category_type, CATEGORY_TEMPLATES["general"])
     extra = [s for s in rendered if s not in order]
     sections = [s for s in [*order[:-1], *extra, order[-1]] if s in rendered]
+    chosen = copy.get("order")
+    if isinstance(chosen, list):
+        # The seller's order. The top and the buy button stay in place, and sections added since then come last.
+        middle = [s for s in sections if s not in ("hero", "cta")]
+        middle.sort(key=lambda s: chosen.index(s) if s in chosen else len(chosen))
+        sections = ["hero", *middle, "cta"]
     html = CSS + '<div class="detail-page">\n' + "\n".join(rendered[s] for s in sections) + "\n</div>"
     return {"html": html, "sections": sections, "missing": [s for s in SELLER_SECTIONS if s not in rendered]}

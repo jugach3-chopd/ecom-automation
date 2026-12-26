@@ -79,7 +79,18 @@ const SECTIONS: Record<string, { title: string; item: string; max: number; blank
   qa: { title: "자주 묻는 질문", item: "질문", max: 10, blank: { question: "", answer: "" } },
 };
 
-export function PageEditor({ page, onChange, reset }: { page: any; onChange: (page: any) => void; reset: ReactNode }) {
+/** Same rule as detail_page_generator.py, so a move shows at once. */
+const inOrder = (sections: string[], order?: string[]) => {
+  const middle = sections.filter((s) => s !== "hero" && s !== "cta");
+  const place = (s: string) => (order?.includes(s) ? order.indexOf(s) : order?.length || 0);
+  return order ? middle.sort((a, b) => place(a) - place(b)) : middle;
+};
+
+export function PageEditor({ page, onChange, reset, sections, labels }: {
+  page: any; onChange: (page: any) => void; reset: ReactNode;
+  /** The sections now on the page, and their names. */
+  sections: string[]; labels: Record<string, string>;
+}) {
   const [added, setAdded] = useState("");
   const set = (section: string, changes: any) => onChange({ ...page, [section]: { ...page[section], ...changes } });
   const group = (title: string, children: ReactNode) => (
@@ -125,8 +136,27 @@ export function PageEditor({ page, onChange, reset }: { page: any; onChange: (pa
     </>);
   };
 
+  const arranged = inOrder(sections, page.order);
+  const moveSection = (from: number, to: number) => {
+    const order = [...arranged];
+    [order[from], order[to]] = [order[to], order[from]];
+    onChange({ ...page, order });
+  };
+
   return (
     <div style={column}>
+      {arranged.length > 1 && group("섹션 순서", <>
+        {arranged.map((s, i) => (
+          <div key={s} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 6px 6px 12px", background: "var(--surface-2)", borderRadius: 6, fontSize: 13 }}>
+            <span style={{ flex: 1 }}>{i + 1}. {labels[s] || s}</span>
+            {([["위로", "↑", i - 1], ["아래로", "↓", i + 1]] as const).map(([label, arrow, to]) => (
+              <button key={label} type="button" aria-label={`${labels[s] || s} 섹션 ${label} 옮기기`} title={`${label} 옮기기`}
+                disabled={to < 0 || to >= arranged.length} onClick={() => moveSection(i, to)} style={{ ...small, padding: "5px 10px" }}>{arrow}</button>
+            ))}
+          </div>
+        ))}
+        <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>맨 위 이미지와 맨 아래 구매 유도는 자리가 고정됩니다.</span>
+      </>)}
       {group("맨 위 문구", <>
         <EditField label="큰 제목" value={page.hero.headline} onChange={(headline) => set("hero", { headline })} />
         <EditField label="설명" value={page.hero.sub_headline} onChange={(sub_headline) => set("hero", { sub_headline })} />
