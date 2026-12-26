@@ -1,7 +1,9 @@
-"""AI-powered thumbnail generator using Claude Vision + Stable Diffusion."""
+"""AI-powered thumbnail generator with SVG product rendering."""
 
 from dataclasses import dataclass, field
 from enum import Enum
+
+from app.services.product_renderer import render_product_svg
 
 
 class ThumbnailStyle(str, Enum):
@@ -164,6 +166,9 @@ def generate_thumbnail_variants(spec: ThumbnailSpec, analysis: dict, count: int 
         prompt, negative = build_thumbnail_prompt(variant_spec, analysis)
         overlay = build_text_overlay_config(variant_spec, analysis)
 
+        cat = _detect_category(spec)
+        product_svg = render_product_svg(cat, spec.product_name, variant=i)
+
         variants.append({
             "variant": chr(65 + i),  # A, B, C
             "style": style.value,
@@ -172,6 +177,7 @@ def generate_thumbnail_variants(spec: ThumbnailSpec, analysis: dict, count: int 
             "negative_prompt": negative,
             "text_overlay": overlay,
             "dimensions": PLATFORM_SPECS.get(spec.platform, PLATFORM_SPECS["smartstore"])["size"],
+            "product_svg": product_svg,
         })
 
     return variants

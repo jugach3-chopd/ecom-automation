@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass, field
 
+from app.services.product_renderer import render_product_svg
+
 SECTION_REGISTRY: dict[str, dict] = {
     "hero": {
         "name": "히어로 이미지",
@@ -393,9 +395,8 @@ def generate_detail_page_html(req: DetailPageRequest, sections: list[str], copy_
             if req.images:
                 img_html = f'<img src="{req.images[0]}" alt="{req.product_name}" style="max-width:200px;max-height:200px;object-fit:contain;margin:0 auto 24px;display:block;filter:drop-shadow(0 8px 24px rgba(0,0,0,0.3));"/>'
             else:
-                cat_icons = {"electronics": "🎧", "fashion": "👗", "food": "🥗", "beauty": "✨", "home": "🏠"}
-                icon = cat_icons.get(req.category_type, "📦")
-                img_html = f'<div style="font-size:72px;margin:0 auto 24px;text-align:center;filter:drop-shadow(0 4px 12px rgba(0,0,0,0.2));">{icon}</div>'
+                product_svg = render_product_svg(req.category_type, req.product_name, variant=0, size=200)
+                img_html = f'<div style="width:200px;margin:0 auto 24px;">{product_svg}</div>'
             hero_html = f'''<section class="hero" style="background:{grad};padding:80px 40px;text-align:center;border-radius:12px;">
               {img_html}
               <h1 style="font-size:28px;font-weight:800;color:#fff;margin:0 0 8px;text-shadow:0 2px 8px rgba(0,0,0,0.3);">{headline}</h1>

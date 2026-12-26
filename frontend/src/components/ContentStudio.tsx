@@ -605,6 +605,9 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                               width: 140, height: 140, objectFit: "contain", marginBottom: 16,
                               filter: "drop-shadow(0 4px 12px rgba(0,0,0,0.15))",
                             }} />
+                          ) : v.product_svg ? (
+                            <div style={{ width: 140, height: 140, marginBottom: 8 }}
+                              dangerouslySetInnerHTML={{ __html: v.product_svg }} />
                           ) : (
                             <div style={{
                               fontSize: 56, marginBottom: 12, filter: "drop-shadow(0 4px 8px rgba(0,0,0,0.1))",
