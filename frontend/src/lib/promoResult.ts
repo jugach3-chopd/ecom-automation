@@ -1,3 +1,5 @@
+import { DATA_FILE, ImportError, list, num, readableImage, readZip, str } from "@/lib/importFiles";
+
 export type Status = "idle" | "loading" | "done" | "error";
 export type ImageState = { status: Status; url?: string };
 export type ImageJob = { role: string; prompt: string };
@@ -20,13 +22,6 @@ export const blankResult = () => ({
   orders: {} as Record<number, number[]>, beforeRemoval: {} as Record<number, number[]>, nextScene: ADDED_SCENE,
 });
 export type Result = ReturnType<typeof blankResult>;
-
-/** Thrown with a message meant for the user. */
-export class ImportError extends Error {}
-
-const DATA_FILE = "restore/result.json";
-const MAX_JSON_BYTES = 5_000_000;
-const MAX_PHOTO_BYTES = 50_000_000;
 
 const IMAGE_FOLDER = "AI 이미지 원본";
 const IMAGE_NAMES: Record<string, string> = { hero: "1 대표", lifestyle: "2 사용 장면", detail: "3 세부" };
@@ -59,9 +54,6 @@ export async function restoreFiles(result: Result, photos: SavedPhoto[]): Promis
   return files;
 }
 
-const str = (value: unknown) => (typeof value === "string" ? value : typeof value === "number" ? String(value) : "");
-const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
-const list = (value: unknown): any[] => (Array.isArray(value) ? value : []);
 const entriesOf = (value: unknown): [string, any][] => (value && typeof value === "object" ? Object.entries(value) : []);
 
 const EDIT_FIELDS: Record<string, string[]> = {
@@ -142,41 +134,14 @@ export function parseResult(raw: any): Result {
 
 /** Read a ZIP made by the export button. */
 export async function readExport(file: File): Promise<{ result: Result; photos: SavedPhoto[]; imageFiles: ImageFiles }> {
-  const { unzip } = await import("fflate");
-  const unreadable = new ImportError("ZIP 파일을 읽을 수 없습니다. 이 화면에서 내보낸 파일인지 확인해 주세요.");
-  const wanted = new RegExp(`(^|/)(restore/(result\\.json|photo-\\d+)|${IMAGE_FOLDER}/[^/]+)$`);
-  const unpacked = await new Promise<Record<string, Uint8Array>>(async (resolve, reject) => {
-    try {
-      // The slide PNGs are not needed, and size limits keep a bad file from filling memory.
-      unzip(new Uint8Array(await file.arrayBuffer()), {
-        filter: (f) => wanted.test(f.name.normalize())
-          && f.originalSize <= (f.name.endsWith(".json") ? MAX_JSON_BYTES : MAX_PHOTO_BYTES),
-      }, (error, out) => (error ? reject(unreadable) : resolve(out)));
-    } catch {
-      reject(unreadable);
-    }
-  });
-
-  // macOS writes Korean names in decomposed form.
-  const files = Object.fromEntries(Object.entries(unpacked).map(([name, bytes]) => [name.normalize(), bytes]));
-
-  // Zipping the unpacked folder again adds a parent folder.
-  const dataName = Object.keys(files).find((name) => name.endsWith(DATA_FILE));
-  if (!dataName) {
-    throw new ImportError("이 ZIP에는 불러오기용 데이터가 없습니다. 불러오기 기능이 생기기 전에 내보낸 파일은 다시 열 수 없습니다.");
+  const { data, fileAt } = await readZip(file, [IMAGE_FOLDER]);
+  if (data.kind === "content") {
+    throw new ImportError("홍보 콘텐츠 파일이 아닙니다. 제품 콘텐츠 탭에서 내보낸 ZIP은 그 탭에서 불러와 주세요.");
   }
-  const base = dataName.slice(0, -DATA_FILE.length);
-  let data: any;
-  try {
-    data = JSON.parse(new TextDecoder().decode(files[dataName]));
-  } catch {
-    throw unreadable;
-  }
-  if (data?.version !== 1) throw new ImportError("지원하지 않는 버전의 파일입니다.");
 
   const result = parseResult(data.result);
   const photos = list(data.photos).slice(0, MAX_PHOTOS).flatMap((p): SavedPhoto[] => {
-    const bytes = files[base + str(p?.path)];
+    const bytes = fileAt(str(p?.path));
     if (!bytes || !str(p.id)) return [];
     const type = /^image\/[\w.+-]+$/.test(str(p.type)) ? p.type : "image/png";
     return [{ id: p.id, name: str(p.name) || "사진", file: new Blob([bytes as BlobPart], { type }) }];
@@ -184,11 +149,9 @@ export async function readExport(file: File): Promise<{ result: Result; photos: 
 
   const imageFiles: ImageFiles = {};
   for (const entry of list(data.images).slice(0, 10)) {
-    const bytes = files[base + str(entry?.path)];
-    if (!bytes || !str(entry.role) || !IMAGE_TYPES[str(entry.type)]) continue;
-    const blob = new Blob([bytes as BlobPart], { type: entry.type });
-    const readable = await createImageBitmap(blob).then((bitmap) => { bitmap.close(); return true; }, () => false);
-    if (readable) imageFiles[entry.role] = blob;
+    if (!str(entry?.role) || !IMAGE_TYPES[str(entry.type)]) continue;
+    const blob = await readableImage(fileAt(str(entry.path)), entry.type);
+    if (blob) imageFiles[entry.role] = blob;
   }
   return { result, photos, imageFiles };
 }

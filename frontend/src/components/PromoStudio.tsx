@@ -3,8 +3,9 @@
 import { type ChangeEvent, type Ref, useEffect, useRef, useState } from "react";
 import { load, loadAll, remove, save } from "@/lib/browserStore";
 import { downloadFile, downloadZip, drawSquare, pngBytes, safeName, textBytes } from "@/lib/exportFiles";
+import { ImportError } from "@/lib/importFiles";
 import {
-  ADDED_SCENE, blankResult, ImportError, MAX_PHOTOS, readExport, restoreFiles,
+  ADDED_SCENE, blankResult, MAX_PHOTOS, readExport, restoreFiles,
   type ImageFiles, type ImageJob, type ImageState, type Result, type SavedPhoto, type Status, type Text,
 } from "@/lib/promoResult";
 

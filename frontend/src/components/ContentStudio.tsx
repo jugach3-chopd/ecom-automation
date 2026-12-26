@@ -5,6 +5,8 @@ import { createPortal } from "react-dom";
 import DemoNotice from "@/components/DemoNotice";
 import { load, loadAll, remove, save } from "@/lib/browserStore";
 import { downloadFile, downloadZip, drawSquare, pngBytes, safeName, textBytes } from "@/lib/exportFiles";
+import { AI_FOLDER, IMAGE_TYPES, type ImageEntry, PHOTO_FOLDER, readContentExport, restoreFile } from "@/lib/contentResult";
+import { ImportError } from "@/lib/importFiles";
 
 // Change the version when the saved shape changes, so old data is not restored into new code.
 const RESULT_KEY = "content-result-v1:";
@@ -78,7 +80,24 @@ function ThumbnailArt({ variant: v, name, square }: { variant: any; name: string
   );
 }
 
-const IMAGE_TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif" };
+type Inputs = {
+  product: string; category: string; platform: string; usps: string; price: string; originalPrice: string; specs: string;
+  uploadedImages: { url: string; filename: string }[];
+};
+
+/** A new history entry for these inputs. `info` is what the server is told about the product. */
+const newEntry = (inputs: Inputs) => ({
+  id: Date.now(), product: inputs.product, category: inputs.category, platform: inputs.platform, createdAt: new Date().toISOString(), inputs,
+  info: {
+    product_name: inputs.product,
+    platform: inputs.platform,
+    category_type: inputs.category === "auto" ? "" : inputs.category,
+    usps: inputs.usps.split(",").map((u) => u.trim()).filter(Boolean),
+    specs: parseSpecs(inputs.specs),
+    price: +inputs.price || 0,
+    original_price: +inputs.originalPrice || 0,
+  },
+});
 
 interface ContentStudioProps {
   sharedKeyword?: string;
@@ -117,6 +136,9 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   const exportArea = useRef<HTMLDivElement>(null);
   const [exporting, setExporting] = useState(false);
   const [exportNote, setExportNote] = useState("");
+  const importInput = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
+  const [importNote, setImportNote] = useState("");
   const [savedHistory, setSavedHistory] = useState<any[]>([]);
   const [copiedField, setCopiedField] = useState("");
   const [competitorUrl, setCompetitorUrl] = useState("");
@@ -180,21 +202,26 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
         ["SEO 제목", copy.seo_title], ["SEO 설명", copy.seo_description],
       ] as [string, string][]).filter(([, text]) => text).map(([label, text]) => `■ ${label}\n\n${text}`).join("\n\n\n"));
 
+      const entry = savedHistory.find((h) => h.id === id);
       const originals = new Map<string, string>();
-      savedHistory.find((h) => h.id === id)?.inputs.uploadedImages
-        .forEach((img: any, i: number) => originals.set(img.url, `제품 사진/${i + 1}`));
+      entry.inputs.uploadedImages
+        .forEach((img: any, i: number) => originals.set(img.url, `${PHOTO_FOLDER}/${i + 1}`));
       thumbnailVariants.forEach((v) => {
         const url = imageOf(v);
-        if (url && !originals.has(url)) originals.set(url, v.photo ? "제품 사진/1" : `AI 이미지 원본/${v.variant}`);
+        if (url && !originals.has(url)) originals.set(url, v.photo ? `${PHOTO_FOLDER}/1` : `${AI_FOLDER}/${v.variant}`);
       });
       const found = new Set<string>();
+      const images: ImageEntry[] = [];
       for (const [url, name] of originals) {
         const blob = await fetch(url).then((res) => (res.ok ? res.blob() : null), () => null);
         const extension = blob && IMAGE_TYPES[blob.type];
         if (!extension) continue;
-        files[`${name}.${extension}`] = new Uint8Array(await blob.arrayBuffer());
+        const path = `${name}.${extension}`;
+        files[path] = new Uint8Array(await blob.arrayBuffer());
+        images.push({ url, path, type: blob.type });
         found.add(url);
       }
+      Object.assign(files, restoreFile(entry, images));
 
       const page = await detailPage();
       files["상세페이지.html"] = new TextEncoder().encode(page);
@@ -223,6 +250,23 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     setExporting(false);
   };
 
+  const importResult = async (file: File) => {
+    setImporting(true);
+    setImportNote("");
+    try {
+      const { lost, inputs: saved, ...result } = await readContentExport(file);
+      const entry = { ...newEntry(saved), ...result };
+      await save(RESULT_KEY + entry.id, entry).catch(() => setSaveFailed(true));
+      setSavedHistory((prev) => [entry, ...prev]);
+      loadFromHistory(entry);
+      setImportNote(`"${entry.product}" 결과를 불러왔습니다.${lost ? ` 파일에 없는 이미지 ${lost}장은 빠졌고, AI 이미지는 다시 만듭니다.` : ""}`);
+    } catch (error) {
+      if (!(error instanceof ImportError)) console.error("import failed", error);
+      setImportNote(error instanceof ImportError ? error.message : "파일을 불러오지 못했습니다. 서버가 켜져 있는지 확인하고 다시 시도해 주세요.");
+    }
+    setImporting(false);
+  };
+
   const show = (entry: any) => {
     shownRef.current = entry.id;
     if (entry.id !== shownId) setExportNote("");
@@ -235,9 +279,9 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     setCopyResult(entry.copyResult || null);
   };
 
-  const inputs = { product, category, platform, usps, price, originalPrice, specs, uploadedImages };
+  const inputs: Inputs = { product, category, platform, usps, price, originalPrice, specs, uploadedImages };
 
-  const fillInputs = (saved: typeof inputs) => {
+  const fillInputs = (saved: Inputs) => {
     setProduct(saved.product);
     setCategory(saved.category);
     setPlatform(saved.platform);
@@ -423,19 +467,8 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     setLoading(true);
     setError("");
 
-    const info = {
-      product_name: productName,
-      platform,
-      category_type: category === "auto" ? "" : category,
-      usps: usps.split(",").map((u) => u.trim()).filter(Boolean),
-      specs: parseSpecs(specs),
-      price: +price || 0,
-      original_price: +originalPrice || 0,
-    };
-    let entry: any = {
-      id: Date.now(), product: productName, category, platform, createdAt: new Date().toISOString(),
-      info, inputs: { ...inputs, product: productName },
-    };
+    let entry: any = newEntry({ ...inputs, product: productName });
+    const { info } = entry;
     show(entry);
 
     try {
@@ -487,6 +520,15 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
         <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 0 }}>
           제품명을 입력하면 썸네일 A/B/C, 판매 카피, 상세페이지, SEO 태그를 만듭니다. 장점과 상품 정보를 넣을수록 구체적으로 나옵니다.
         </p>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 10, fontSize: 13 }}>
+          <button type="button" onClick={() => importInput.current?.click()} disabled={!restored || loading || exporting || importing} style={{
+            fontSize: 12, padding: "6px 14px", borderRadius: 6, background: "var(--surface-2)", border: "1px solid var(--border)", color: "var(--text-secondary)",
+          }}>{importing ? "불러오는 중..." : "ZIP 불러오기"}</button>
+          <input ref={importInput} type="file" accept=".zip,application/zip" aria-label="내보낸 제품 콘텐츠 ZIP 파일" tabIndex={-1}
+            style={{ position: "absolute", width: 0, height: 0, opacity: 0 }}
+            onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) importResult(file); }} />
+          <span role="status">{importNote}</span>
+        </div>
       </div>
 
       {/* Input */}
@@ -522,7 +564,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
               <option value="amazon">Amazon</option>
             </select>
           </label>
-          <button onClick={() => generateAll()} disabled={loading || !restored} style={{ padding: "10px 24px", fontSize: 15 }}>
+          <button onClick={() => generateAll()} disabled={loading || importing || !restored} style={{ padding: "10px 24px", fontSize: 15 }}>
             {loading ? "생성 중..." : "콘텐츠 생성"}
           </button>
         </div>
