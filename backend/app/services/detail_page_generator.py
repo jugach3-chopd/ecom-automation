@@ -393,8 +393,9 @@ def generate_detail_page_html(req: DetailPageRequest, sections: list[str], copy_
             if req.images:
                 img_html = f'<img src="{req.images[0]}" alt="{req.product_name}" style="max-width:200px;max-height:200px;object-fit:contain;margin:0 auto 24px;display:block;filter:drop-shadow(0 8px 24px rgba(0,0,0,0.3));"/>'
             else:
-                img_html = '''<div style="width:100px;height:100px;border-radius:50%;background:rgba(255,255,255,0.15);margin:0 auto 24px;display:flex;align-items:center;justify-content:center;border:2px solid rgba(255,255,255,0.2);">
-                <span style="font-size:12px;color:rgba(255,255,255,0.5);">제품 이미지</span></div>'''
+                cat_icons = {"electronics": "🎧", "fashion": "👗", "food": "🥗", "beauty": "✨", "home": "🏠"}
+                icon = cat_icons.get(req.category_type, "📦")
+                img_html = f'<div style="font-size:72px;margin:0 auto 24px;text-align:center;filter:drop-shadow(0 4px 12px rgba(0,0,0,0.2));">{icon}</div>'
             hero_html = f'''<section class="hero" style="background:{grad};padding:80px 40px;text-align:center;border-radius:12px;">
               {img_html}
               <h1 style="font-size:28px;font-weight:800;color:#fff;margin:0 0 8px;text-shadow:0 2px 8px rgba(0,0,0,0.3);">{headline}</h1>

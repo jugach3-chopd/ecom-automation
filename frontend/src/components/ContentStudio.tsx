@@ -566,22 +566,28 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                       }}>PNG 다운로드</button>
                     </div>
                     {(() => {
-                      const palettes: Record<string, { bg: string; accent: string; text: string }> = {
-                        clean_white: { bg: "linear-gradient(180deg, #FFFFFF 0%, #F5F5F7 100%)", accent: "#1A1A1A", text: "#333" },
-                        lifestyle: { bg: "linear-gradient(135deg, #FEF3E2 0%, #F0E6D6 50%, #E8DCC8 100%)", accent: "#8B6914", text: "#4A3728" },
-                        gradient: { bg: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)", accent: "#FFD700", text: "#fff" },
-                        comparison: { bg: "linear-gradient(135deg, #1a1a2e 0%, #16213e 100%)", accent: "#00d4ff", text: "#fff" },
-                        infographic: { bg: "linear-gradient(180deg, #F8FAFC 0%, #E2E8F0 100%)", accent: "#3B82F6", text: "#1E293B" },
+                      const palettes: Record<string, { bg: string; accent: string; text: string; sub: string }> = {
+                        clean_white: { bg: "#FFFFFF", accent: "#FF6B35", text: "#1A1A1A", sub: "#666" },
+                        lifestyle: { bg: "linear-gradient(160deg, #FDF6EC 0%, #F5EDE0 100%)", accent: "#C8956C", text: "#3D2B1F", sub: "#8B7355" },
+                        gradient: { bg: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)", accent: "#FFD700", text: "#fff", sub: "rgba(255,255,255,0.7)" },
+                        comparison: { bg: "linear-gradient(135deg, #0f0c29 0%, #302b63 100%)", accent: "#00d4ff", text: "#fff", sub: "rgba(255,255,255,0.6)" },
+                        infographic: { bg: "#F8FAFC", accent: "#3B82F6", text: "#1E293B", sub: "#64748B" },
+                      };
+                      const catIcons: Record<string, string> = {
+                        electronics: "🎧", fashion: "👗", food: "🥗", beauty: "✨", home: "🏠",
                       };
                       const p = palettes[v.style] || palettes.clean_white;
                       const badgeEl = v.text_overlay?.elements?.[1];
                       const mainText = v.text_overlay?.elements?.[0]?.text || product;
                       const isLight = ["clean_white", "infographic"].includes(v.style);
+                      const catIcon = catIcons[category] || catIcons.electronics;
+                      const shortName = product.length > 15 ? product.substring(0, 15) : product;
                       return (
                         <div id={`thumb-${thumbnailVariants.indexOf(v)}`} style={{
-                          background: p.bg, borderRadius: 8, aspectRatio: "1/1", display: "flex", flexDirection: "column",
+                          background: p.bg, borderRadius: 12, aspectRatio: "1/1", display: "flex", flexDirection: "column",
                           alignItems: "center", justifyContent: "center", marginBottom: 12, position: "relative", overflow: "hidden",
                           border: isLight ? "1px solid #E5E7EB" : "none",
+                          boxShadow: "0 2px 12px rgba(0,0,0,0.08)",
                         }}>
                           {/* Badge */}
                           {badgeEl && (
@@ -601,29 +607,31 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                             }} />
                           ) : (
                             <div style={{
-                              width: 120, height: 120, borderRadius: "50%",
-                              background: isLight ? "rgba(0,0,0,0.04)" : "rgba(255,255,255,0.1)",
-                              display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 20,
-                              border: `2px solid ${isLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.15)"}`,
+                              fontSize: 56, marginBottom: 12, filter: "drop-shadow(0 4px 8px rgba(0,0,0,0.1))",
                             }}>
-                              <div style={{ fontSize: 11, color: isLight ? "#999" : "rgba(255,255,255,0.5)", textAlign: "center", lineHeight: 1.3 }}>
-                                제품 이미지<br/>업로드
-                              </div>
+                              {catIcon}
                             </div>
                           )}
                           {/* Main copy text */}
                           <div style={{
-                            fontSize: 22, fontWeight: 800, color: p.text, textAlign: "center",
-                            padding: "0 24px", lineHeight: 1.3, letterSpacing: "-0.02em",
+                            fontSize: 24, fontWeight: 900, color: p.text, textAlign: "center",
+                            padding: "0 20px", lineHeight: 1.25, letterSpacing: "-0.03em",
                           }}>
                             {mainText}
                           </div>
-                          {/* Sub text */}
+                          {/* Sub text - product name */}
                           <div style={{
-                            fontSize: 12, color: isLight ? "#999" : "rgba(255,255,255,0.6)",
-                            marginTop: 8, letterSpacing: "0.05em",
+                            fontSize: 13, color: p.sub, marginTop: 10, letterSpacing: "0.02em",
+                            fontWeight: 500, padding: "0 20px", textAlign: "center",
                           }}>
-                            {product} | {v.dimensions?.[0]}×{v.dimensions?.[1]}
+                            {shortName}
+                          </div>
+                          {/* Price-like accent text */}
+                          <div style={{
+                            fontSize: 11, color: badgeEl?.bg_color || p.accent, marginTop: 6,
+                            fontWeight: 700, letterSpacing: "0.05em",
+                          }}>
+                            {v.style === "clean_white" ? "PREMIUM QUALITY" : v.style === "lifestyle" ? "DAILY ESSENTIAL" : v.style === "gradient" ? "LIMITED EDITION" : "TOP SELLER"}
                           </div>
                           {/* Bottom accent bar */}
                           <div style={{
