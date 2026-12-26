@@ -2,6 +2,7 @@
 
 import { type ChangeEvent, type Ref, useEffect, useRef, useState } from "react";
 import { load, loadAll, remove, save } from "@/lib/browserStore";
+import { downloadFile, downloadZip, drawSquare, pngBytes, safeName, textBytes } from "@/lib/exportFiles";
 import {
   ADDED_SCENE, blankResult, ImportError, MAX_PHOTOS, readExport, restoreFiles,
   type ImageFiles, type ImageJob, type ImageState, type Result, type SavedPhoto, type Status, type Text,
@@ -237,19 +238,7 @@ function Caption({ label, edit }: { label: string; edit: Edit }) {
   );
 }
 
-async function drawSlide(element: HTMLElement) {
-  const { default: html2canvas } = await import("html2canvas");
-  return html2canvas(element, { scale: 1080 / element.offsetWidth, backgroundColor: null });
-}
-
-function downloadFile(url: string, name: string) {
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  link.click();
-}
-
-const safeName = (name: string) => name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/[. ]+$/, "").slice(0, 60) || "결과";
+const drawSlide = (element: HTMLElement) => drawSquare(element, 1080);
 
 function SlideArt({ ref, slide, text, url }: { ref?: Ref<HTMLDivElement>; slide: any; text: Text; url?: string }) {
   return (
@@ -644,11 +633,9 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     if (!exportArea.current) return;
     setExportState("준비 중");
     try {
-      const { strToU8, zip } = await import("fflate");
       const files: Record<string, Uint8Array> = {};
-      // The BOM and CRLF keep Korean text readable in older Windows programs.
       const addText = (name: string, blocks: string[]) => {
-        if (blocks.length > 0) files[name] = strToU8(`\ufeff${blocks.join("\n\n\n")}\n`.replace(/\r?\n/g, "\r\n"));
+        if (blocks.length > 0) files[name] = textBytes(blocks.join("\n\n\n"));
       };
       addText("영상 대본.txt", videos.map((v, i) => {
         const list = scenesOf(i);
@@ -665,18 +652,11 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
       for (const [i, slide] of slides.entries()) {
         setExportState(`이미지 ${i + 1}/${slides.length}`);
         const canvas = await drawSlide(slide.firstElementChild as HTMLElement);
-        const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-        if (!blob) throw new Error("PNG encoding failed");
-        files[slide.dataset.file!] = new Uint8Array(await blob.arrayBuffer());
+        files[slide.dataset.file!] = await pngBytes(canvas);
       }
 
-      const data = await new Promise<Uint8Array>((resolve, reject) =>
-        // PNGs are already compressed, so only store them.
-        zip(files, { level: 0 }, (error, out) => (error ? reject(error) : resolve(out))));
-      const url = URL.createObjectURL(new Blob([data as BlobPart], { type: "application/zip" }));
       const day = new Date(createdAt);
-      downloadFile(url, `${safeName(resultName)}_홍보콘텐츠_${day.getMonth() + 1}월${day.getDate()}일.zip`);
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      await downloadZip(files, `${safeName(resultName)}_홍보콘텐츠_${day.getMonth() + 1}월${day.getDate()}일.zip`);
       setExportState("");
     } catch (error) {
       console.error("export failed", error);

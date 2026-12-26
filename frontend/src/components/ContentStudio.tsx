@@ -1,8 +1,10 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import DemoNotice from "@/components/DemoNotice";
 import { load, loadAll, remove, save } from "@/lib/browserStore";
+import { downloadFile, downloadZip, drawSquare, pngBytes, safeName, textBytes } from "@/lib/exportFiles";
 
 // Change the version when the saved shape changes, so old data is not restored into new code.
 const RESULT_KEY = "content-result-v1:";
@@ -41,6 +43,43 @@ async function inlineImages(html: string): Promise<string> {
   return html;
 }
 
+const imageOf = (v: any): string | undefined => v.photo || v.generated_image?.url;
+
+function ThumbnailArt({ variant: v, name, square }: { variant: any; name: string; square?: boolean }) {
+  const image = imageOf(v);
+  return (
+    // html2canvas ignores object-fit, so the picture is a background.
+    <div data-thumb={v.variant} style={{
+      position: "relative", aspectRatio: "1/1", borderRadius: square ? 0 : 12, overflow: "hidden",
+      background: image ? `#fff url("${image}") center / cover no-repeat` : v.color,
+    }}>
+      {v.badge && (
+        <div style={{
+          position: "absolute", zIndex: 1, top: 16, left: 16, background: "#D92D20", color: "#fff",
+          padding: "6px 14px", borderRadius: 6, fontSize: 14, fontWeight: 800,
+        }}>{v.badge}</div>
+      )}
+      {!image && (
+        <div style={{ position: "absolute", inset: "0 20px 90px", display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", color: "#fff", fontSize: 13, lineHeight: 1.6 }}>
+          {v.generated_image?.failed ? "이미지를 만들지 못했습니다. 제품 사진을 올리면 그 사진으로 만듭니다." : "AI 이미지를 만드는 중입니다 (장당 약 1분)"}
+        </div>
+      )}
+      {v.text && (
+        <div style={{
+          position: "absolute", inset: 0, display: "flex", flexDirection: "column", justifyContent: "flex-end", padding: 20, color: "#fff",
+          // Covers the whole picture, because a shade starting midway leaves a thin line in the PNG.
+          background: "linear-gradient(to top, rgba(0,0,0,0.72), rgba(0,0,0,0) 45%)",
+        }}>
+          <div style={{ fontSize: 24, fontWeight: 900, lineHeight: 1.25, wordBreak: "keep-all" }}>{v.text}</div>
+          {v.text !== name && <div style={{ fontSize: 13, marginTop: 6 }}>{name}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const IMAGE_TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif" };
+
 interface ContentStudioProps {
   sharedKeyword?: string;
 }
@@ -75,6 +114,9 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
+  const exportArea = useRef<HTMLDivElement>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportNote, setExportNote] = useState("");
   const [savedHistory, setSavedHistory] = useState<any[]>([]);
   const [copiedField, setCopiedField] = useState("");
   const [competitorUrl, setCompetitorUrl] = useState("");
@@ -96,37 +138,94 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     setTimeout(() => setCopiedField(""), 1500);
   };
 
-  const downloadDetailHtml = async () => {
-    if (!detailHtml) return;
-    const body = await inlineImages(detailHtml);
-    const fullHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${shownName} - 상세페이지</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;}</style></head><body>${body}</body></html>`;
-    const blob = new Blob([fullHtml], { type: "text/html" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${shownName.replace(/\s+/g, "_")}_상세페이지.html`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const detailPage = async () => {
+    const title = shownName.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`);
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title} - 상세페이지</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;}</style></head><body>${await inlineImages(detailHtml)}</body></html>`;
   };
 
-  const downloadThumbnailPng = async (variantIdx: number) => {
-    const el = document.getElementById(`thumb-${variantIdx}`);
-    if (!el) return;
+  const downloadDetailHtml = async () => {
+    if (!detailHtml) return;
+    const url = URL.createObjectURL(new Blob([await detailPage()], { type: "text/html" }));
+    downloadFile(url, `${safeName(shownName)}_상세페이지.html`);
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
+
+  // Marketplaces ask for 1000px square pictures.
+  const drawThumbnail = async (index: number) => {
+    await document.fonts.ready;
+    return drawSquare(exportArea.current!.children[index] as HTMLElement, 1000);
+  };
+
+  const downloadThumbnailPng = async (index: number) => {
     try {
-      const { default: html2canvas } = await import("html2canvas");
-      const canvas = await html2canvas(el, { scale: 2, backgroundColor: null });
-      const url = canvas.toDataURL("image/png");
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${shownName.replace(/\s+/g, "_")}_썸네일_${String.fromCharCode(65 + variantIdx)}.png`;
-      a.click();
+      const canvas = await drawThumbnail(index);
+      downloadFile(canvas.toDataURL("image/png"), `${safeName(shownName)}_썸네일_${thumbnailVariants[index].variant}.png`);
     } catch {
-      alert("html2canvas 라이브러리가 필요합니다. npm install html2canvas 후 다시 시도하세요.");
+      alert("이미지를 저장하지 못했습니다. 다시 시도하세요.");
     }
+  };
+
+  const imagesPending = thumbnailVariants.some((v) => !imageOf(v) && !v.generated_image?.failed);
+
+  const exportResult = async () => {
+    const id = shownId;
+    setExporting(true);
+    setExportNote("");
+    try {
+      const files: Record<string, Uint8Array> = {};
+      const copy = copyResult.copy;
+      files["판매 문구.txt"] = textBytes(([
+        ["제목", copy.title], ["부제목", copy.sub_title], ["상세 설명", copy.description],
+        ["태그", (copy.tags || []).map((t: string) => `#${t}`).join(" ")],
+        ["SEO 제목", copy.seo_title], ["SEO 설명", copy.seo_description],
+      ] as [string, string][]).filter(([, text]) => text).map(([label, text]) => `■ ${label}\n\n${text}`).join("\n\n\n"));
+
+      const originals = new Map<string, string>();
+      savedHistory.find((h) => h.id === id)?.inputs.uploadedImages
+        .forEach((img: any, i: number) => originals.set(img.url, `제품 사진/${i + 1}`));
+      thumbnailVariants.forEach((v) => {
+        const url = imageOf(v);
+        if (url && !originals.has(url)) originals.set(url, v.photo ? "제품 사진/1" : `AI 이미지 원본/${v.variant}`);
+      });
+      const found = new Set<string>();
+      for (const [url, name] of originals) {
+        const blob = await fetch(url).then((res) => (res.ok ? res.blob() : null), () => null);
+        const extension = blob && IMAGE_TYPES[blob.type];
+        if (!extension) continue;
+        files[`${name}.${extension}`] = new Uint8Array(await blob.arrayBuffer());
+        found.add(url);
+      }
+
+      const page = await detailPage();
+      files["상세페이지.html"] = new TextEncoder().encode(page);
+
+      let drawn = 0;
+      for (const [i, v] of thumbnailVariants.entries()) {
+        const url = imageOf(v);
+        // Without its picture a thumbnail is only a colored box.
+        if (!url || !found.has(url)) continue;
+        files[`썸네일/${v.variant}.png`] = await pngBytes(await drawThumbnail(i));
+        drawn++;
+      }
+      // The thumbnails are drawn from the screen, so they must still belong to this result.
+      if (shownRef.current !== id) throw new Error("another result was opened");
+
+      const day = new Date(id);
+      await downloadZip(files, `${safeName(shownName)}_제품콘텐츠_${day.getMonth() + 1}월${day.getDate()}일.zip`);
+      const skipped = thumbnailVariants.length - drawn;
+      if (skipped || /src="\//.test(page)) {
+        setExportNote(`ZIP을 내려받았지만 이미지가 없어 빠진 것이 있습니다${skipped ? ` (썸네일 ${skipped}장)` : ""}.`);
+      }
+    } catch (error) {
+      console.error("export failed", error);
+      setExportNote("파일로 내보내지 못했습니다. 다시 시도해 주세요.");
+    }
+    setExporting(false);
   };
 
   const show = (entry: any) => {
     shownRef.current = entry.id;
+    if (entry.id !== shownId) setExportNote("");
     setShownId(entry.id);
     setShownName(entry.product);
     setThumbnailVariants(entry.thumbnailVariants || []);
@@ -662,7 +761,13 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                 {s.label}
               </button>
             ))}
+            <button type="button" onClick={exportResult} disabled={exporting || loading || imagesPending || !copyResult?.copy || !detailHtml}
+              title={imagesPending ? "이미지가 모두 만들어지면 내보낼 수 있습니다" : undefined}
+              style={{ marginLeft: "auto", fontSize: 12, padding: "8px 14px" }}>
+              {exporting ? "내보내는 중..." : imagesPending ? "이미지 완성 후 내보내기" : "전체 내보내기 (ZIP)"}
+            </button>
           </div>
+          {exportNote && <p role="alert" style={{ fontSize: 13, margin: "0 0 16px" }}>{exportNote}</p>}
 
           {/* Source indicator */}
           {copyResult?.copy && (
@@ -700,37 +805,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                         borderRadius: 4, cursor: "pointer", color: "var(--text-secondary)",
                       }}>PNG 다운로드</button>
                     </div>
-                    {(() => {
-                      const image = v.photo || v.generated_image?.url;
-                      return (
-                        // html2canvas ignores object-fit, so the picture is a background.
-                        <div id={`thumb-${thumbnailVariants.indexOf(v)}`} style={{
-                          position: "relative", aspectRatio: "1/1", borderRadius: 12, overflow: "hidden",
-                          background: image ? `#fff url("${image}") center / cover no-repeat` : v.color,
-                        }}>
-                          {v.badge && (
-                            <div style={{
-                              position: "absolute", top: 16, left: 16, background: "#D92D20", color: "#fff",
-                              padding: "6px 14px", borderRadius: 6, fontSize: 14, fontWeight: 800,
-                            }}>{v.badge}</div>
-                          )}
-                          {!image && (
-                            <div style={{ position: "absolute", inset: "0 20px 90px", display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", color: "#fff", fontSize: 13, lineHeight: 1.6 }}>
-                              {v.generated_image?.failed ? "이미지를 만들지 못했습니다. 제품 사진을 올리면 그 사진으로 만듭니다." : "AI 이미지를 만드는 중입니다 (장당 약 1분)"}
-                            </div>
-                          )}
-                          {v.text && (
-                            <div style={{
-                              position: "absolute", left: 0, right: 0, bottom: 0, padding: "56px 20px 20px", color: "#fff",
-                              background: "linear-gradient(transparent, rgba(0,0,0,0.72))",
-                            }}>
-                              <div style={{ fontSize: 24, fontWeight: 900, lineHeight: 1.25, wordBreak: "keep-all" }}>{v.text}</div>
-                              {v.text !== shownName && <div style={{ fontSize: 13, marginTop: 6 }}>{shownName}</div>}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })()}
+                    <ThumbnailArt variant={v} name={shownName} />
                   </div>
                 ))}
               </div>
@@ -991,6 +1066,11 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
           </div>
         </div>
       )}
+      {/* Thumbnails at a fixed size for PNG and ZIP. In <body>, so they can be drawn even when this tab is hidden. */}
+      {thumbnailVariants.length > 0 && createPortal(
+        <div ref={exportArea} aria-hidden="true" style={{ position: "fixed", top: 0, left: -10000, width: 320, pointerEvents: "none" }}>
+          {thumbnailVariants.map((v) => <ThumbnailArt key={v.variant} variant={v} name={shownName} square />)}
+        </div>, document.body)}
     </div>
   );
 }
