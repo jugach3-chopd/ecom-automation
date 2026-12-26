@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 
 interface ContentStudioProps {
   sharedKeyword?: string;
@@ -24,6 +24,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   const [copyResult, setCopyResult] = useState<any>(null);
   const [uploadedImages, setUploadedImages] = useState<{ url: string; filename: string }[]>([]);
   const [uploading, setUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [savedHistory, setSavedHistory] = useState<any[]>([]);
   const [copiedField, setCopiedField] = useState("");
 
@@ -256,14 +257,14 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
         <div style={{ marginTop: 12, padding: "12px 0", borderTop: "1px solid var(--border)" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 8 }}>
             <span style={{ fontSize: 13, color: "var(--text-secondary)", fontWeight: 500 }}>제품 이미지</span>
-            <label style={{
+            <button type="button" onClick={() => fileInputRef.current?.click()} disabled={uploading} style={{
               fontSize: 12, padding: "5px 14px", borderRadius: 6, cursor: "pointer",
               background: "var(--surface-2)", border: "1px solid var(--border)", color: "var(--text-secondary)",
               transition: "all 0.2s",
             }}>
               {uploading ? "업로드 중..." : "+ 이미지 추가"}
-              <input type="file" accept="image/*" multiple onChange={handleImageUpload} style={{ display: "none" }} disabled={uploading} />
-            </label>
+            </button>
+            <input ref={fileInputRef} type="file" accept="image/*" multiple onChange={handleImageUpload} style={{ position: "absolute", width: 0, height: 0, opacity: 0, overflow: "hidden" }} disabled={uploading} />
             <span style={{ fontSize: 11, color: "var(--text-tertiary)" }}>최대 5장 · JPG, PNG, WebP (10MB 이하)</span>
           </div>
           {uploadedImages.length > 0 && (
