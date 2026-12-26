@@ -16,8 +16,15 @@ export const tidyCopy = (raw: Copy): Copy => ({
 export const tidyPage = (page: any) => {
   const keep = (section: any, fields: string[]) =>
     ({ items: (section?.items || []).filter((item: any) => fields.every((f) => item[f]?.trim())) });
-  return { ...page, usp_3: keep(page.usp_3, ["title"]), scenario: keep(page.scenario, ["text"]), qa: keep(page.qa, ["question", "answer"]) };
+  return {
+    ...page, usp_3: keep(page.usp_3, ["title"]), scenario: keep(page.scenario, ["text"]), qa: keep(page.qa, ["question", "answer"]),
+    certification: keep(page.certification, ["text"]), review_highlight: keep(page.review_highlight, ["text"]), bundle: keep(page.bundle, ["name"]),
+  };
 };
+
+/** The sections only the seller can write. They stay when the same product is generated again. */
+export const sellerSections = (page: any) =>
+  Object.fromEntries(["certification", "review_highlight", "bundle"].filter((s) => page?.[s]).map((s) => [s, page[s]]));
 
 export const COPY_FIELDS = ["title", "sub_title", "description", "cta_text", "bullet_points"];
 export const SEO_FIELDS = ["seo_title", "seo_description", "tags"];
@@ -30,7 +37,7 @@ export function EditField({ label, value, onChange, rows, autoFocus }: {
     <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: "var(--text-secondary)" }}>
       {label}
       {rows
-        ? <textarea rows={rows} value={value} onChange={(e) => onChange(e.target.value)} style={{ ...style, resize: "vertical" }} />
+        ? <textarea rows={rows} value={value} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)} style={{ ...style, resize: "vertical" }} />
         : <input value={value} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)} style={style} />}
     </label>
   );
@@ -73,10 +80,13 @@ export function SeoEditor({ copy, onChange, reset }: EditorProps) {
 }
 
 // The same limits are in detail_page_generator.py.
-const SECTIONS: Record<string, { title: string; item: string; max: number; blank: Record<string, string> }> = {
+const SECTIONS: Record<string, { title: string; item: string; max: number; blank: Record<string, string>; hint?: string }> = {
   usp_3: { title: "핵심 장점", item: "장점", max: 6, blank: { title: "", desc: "" } },
   scenario: { title: "이런 분께 추천합니다", item: "추천", max: 8, blank: { text: "" } },
   qa: { title: "자주 묻는 질문", item: "질문", max: 10, blank: { question: "", answer: "" } },
+  certification: { title: "인증", item: "인증", max: 6, blank: { text: "", number: "" }, hint: "실제로 받은 인증만 쓰세요. 인증번호를 함께 쓰면 구매자가 확인할 수 있습니다." },
+  review_highlight: { title: "구매자 리뷰", item: "리뷰", max: 6, blank: { text: "", reviewer: "", stars: "" }, hint: "실제 구매자가 남긴 리뷰만 옮겨 쓰세요. 지어낸 리뷰는 허위 광고가 됩니다." },
+  bundle: { title: "구성품", item: "구성품", max: 10, blank: { name: "", qty: "" } },
 };
 
 /** Same rule as detail_page_generator.py, so a move shows at once. */
@@ -103,7 +113,7 @@ export function PageEditor({ page, onChange, reset, sections, labels }: {
 
   /** A section whose items can be added and removed. */
   const itemGroup = (section: string, fields: (item: any, change: (changes: any) => void, focus: boolean, label: string) => ReactNode) => {
-    const { title, item: name, max, blank } = SECTIONS[section];
+    const { title, item: name, max, blank, hint } = SECTIONS[section];
     const items: any[] = page[section]?.items || [];
     const removeItem = (index: number) => {
       const filled = Object.values(items[index]).some((v: any) => v.trim());
@@ -117,6 +127,7 @@ export function PageEditor({ page, onChange, reset, sections, labels }: {
       set(section, { items: next });
     };
     return group(`${title} (${items.length}/${max})`, <>
+      {hint && <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>{hint}</span>}
       {items.map((item, i) => (
         <div key={i} style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
           <div style={{ flex: "1 1 220px", minWidth: 0 }}>
@@ -174,6 +185,33 @@ export function PageEditor({ page, onChange, reset, sections, labels }: {
         <div style={{ ...column, gap: 6 }}>
           <EditField label={label} autoFocus={focus} value={q.question} onChange={(question) => change({ question })} />
           <EditField label="답변" rows={2} value={q.answer} onChange={(answer) => change({ answer })} />
+        </div>
+      ))}
+      {itemGroup("certification", (c, change, focus, label) => (
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+          <EditField label={label} autoFocus={focus} value={c.text} onChange={(text) => change({ text })} />
+          <EditField label="인증번호 (선택)" value={c.number} onChange={(number) => change({ number })} />
+        </div>
+      ))}
+      {itemGroup("review_highlight", (v, change, focus, label) => (
+        <div style={{ ...column, gap: 6 }}>
+          <EditField label={label} autoFocus={focus} rows={2} value={v.text} onChange={(text) => change({ text })} />
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+            <EditField label="작성자 (선택)" value={v.reviewer} onChange={(reviewer) => change({ reviewer })} />
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: "var(--text-secondary)" }}>
+              별점 (선택)
+              <select value={v.stars} onChange={(e) => change({ stars: e.target.value })} style={{ fontSize: 13, lineHeight: 1.6, padding: "8px 12px" }}>
+                <option value="">표시 안 함</option>
+                {["5", "4", "3", "2", "1"].map((n) => <option key={n} value={n}>{"★".repeat(+n)}</option>)}
+              </select>
+            </label>
+          </div>
+        </div>
+      ))}
+      {itemGroup("bundle", (b, change, focus, label) => (
+        <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 8 }}>
+          <EditField label={label} autoFocus={focus} value={b.name} onChange={(name) => change({ name })} />
+          <EditField label="수량 (선택)" value={b.qty} onChange={(qty) => change({ qty })} />
         </div>
       ))}
       {group("맨 아래 문구", <EditField label="구매 유도 문구" value={page.cta.headline} onChange={(headline) => set("cta", { headline })} />)}

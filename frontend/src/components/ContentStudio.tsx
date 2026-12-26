@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import DemoNotice from "@/components/DemoNotice";
 import {
-  type Copy, COPY_FIELDS, CopyEditor, EditField, PageEditor, ResetButton, SEO_FIELDS, SeoEditor, tidyCopy, tidyPage,
+  type Copy, COPY_FIELDS, CopyEditor, EditField, PageEditor, ResetButton, SEO_FIELDS, sellerSections, SeoEditor, tidyCopy, tidyPage,
 } from "@/components/ContentEditors";
 import { load, loadAll, remove, save } from "@/lib/browserStore";
 import { downloadFile, downloadZip, drawSquare, pngBytes, safeName, textBytes } from "@/lib/exportFiles";
@@ -529,11 +529,13 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
 
     let entry: any = newEntry({ ...inputs, product: productName });
     const { info } = entry;
+    const before = latestRef.current.get(shownRef.current);
     show(entry);
 
     try {
       const isDemo = competitorData?.product?.is_demo;
       const copy = await post("/copy/generate", { ...info, improve: isDemo ? [] : competitorData?.analysis?.weaknesses || [] });
+      if (before?.product === productName) Object.assign(copy.copy.page, sellerSections(before.copyResult.copy.page));
       entry = { ...entry, copyResult: copy };
       latestRef.current.set(entry.id, entry);
       setSavedHistory((prev) => [entry, ...prev]);
@@ -1072,7 +1074,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                 {missingSections.length > 0 && (
                   <div style={{ marginTop: 12, fontSize: 12, lineHeight: 1.6, color: "var(--text-secondary)" }}>
                     넣지 않은 섹션: {missingSections.map((s) => sectionLabels[s] || s).join(", ")}.
-                    지어내면 허위 광고가 되므로 비워 두었습니다. 상품 정보는 위 입력칸에 쓰면 추가되고, 나머지는 실제 자료로 직접 넣으세요.
+                    지어내면 허위 광고가 되므로 비워 두었습니다. 인증, 리뷰, 구성품은 &quot;문구 수정&quot;에서, 상품 정보는 위 입력칸에서 실제 내용으로 넣을 수 있습니다.
                   </div>
                 )}
               </div>

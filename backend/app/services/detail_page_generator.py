@@ -37,7 +37,7 @@ class DetailPageRequest:
 SELLER_SECTIONS = ("spec", "certification", "review_highlight", "comparison", "bundle")
 
 # The same limits are in ContentEditors.tsx.
-MAX_ITEMS = {"usp_3": 6, "scenario": 8, "qa": 10}
+MAX_ITEMS = {"usp_3": 6, "scenario": 8, "qa": 10, "certification": 6, "review_highlight": 6, "bundle": 10}
 
 HERO_GRADIENTS = {
     "electronics": "linear-gradient(135deg, #0f0c29, #302b63, #24243e)",
@@ -76,12 +76,12 @@ CSS = """
   .review-card { background: #fff; padding: 20px; border-radius: 12px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
   .review-card .stars { color: #FFB800; }
   .cert { padding: 40px 20px; text-align: center; }
-  .cert-badges { display: flex; gap: 24px; justify-content: center; }
+  .cert-badges { display: flex; flex-wrap: wrap; gap: 24px; justify-content: center; }
   .cert-badge { display: flex; flex-direction: column; align-items: center; gap: 8px; }
   .cert-badge .badge-icon { width: 48px; height: 48px; background: #f0f0f0; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 20px; }
   .cert-badge span { font-size: 13px; color: #666; }
   .bundle { padding: 40px 20px; }
-  .bundle-items { display: flex; gap: 16px; }
+  .bundle-items { display: flex; flex-wrap: wrap; gap: 16px; }
   .qa { padding: 40px 20px; }
   .qa-item { margin-bottom: 16px; }
   .qa-item h4 { color: #333; font-size: 15px; }
@@ -147,22 +147,36 @@ def _render_sections(req: DetailPageRequest, copy: dict[str, dict]) -> dict[str,
             f'<th>일반 제품</th></tr></thead><tbody>{rows}</tbody></table></section>'
         )
 
-    if req.certifications:
-        badges = "".join(f'<div class="cert-badge"><div class="badge-icon">✅</div><span>{escape(c)}</span></div>' for c in req.certifications)
+    def seller_items(section: str) -> list[dict]:
+        return copy.get(section, {}).get("items", [])[:MAX_ITEMS[section]]
+
+    certifications = [{"text": c} for c in req.certifications] or seller_items("certification")
+    if certifications:
+        badges = "".join(
+            f'<div class="cert-badge"><div class="badge-icon">✅</div><span>{escape(c["text"])}'
+            f'{"<br/>" + escape(c["number"]) if c.get("number") else ""}</span></div>'
+            for c in certifications
+        )
         out["certification"] = f'<section class="cert"><h2>인증 현황</h2><div class="cert-badges">{badges}</div></section>'
 
-    if req.reviews:
+    reviews = req.reviews or seller_items("review_highlight")
+    if reviews:
+        # Stars and names are shown only when given, never filled in.
         items = "".join(
-            f'<div class="review-card"><div class="stars">{"★" * int(r.get("stars", 5))}</div><p>"{escape(r["text"])}"</p>'
-            f'<span class="reviewer">— {escape(r.get("reviewer", "구매자"))}</span></div>'
-            for r in req.reviews[:4]
+            '<div class="review-card">'
+            + (f'<div class="stars">{"★" * int(r["stars"])}</div>' if str(r.get("stars", "")) in ("1", "2", "3", "4", "5") else "")
+            + f'<p>"{escape(r["text"])}"</p>'
+            + (f'<span class="reviewer">— {escape(r["reviewer"])}</span>' if r.get("reviewer") else "")
+            + "</div>"
+            for r in reviews
         )
         out["review_highlight"] = f'<section class="reviews"><h2>구매자 리뷰</h2><div class="review-grid">{items}</div></section>'
 
-    if req.bundle_items:
+    bundle = req.bundle_items or seller_items("bundle")
+    if bundle:
         items = "".join(
-            _card(f'📦<p style="font-weight:600;margin:8px 0 2px">{escape(b["name"])}</p><span style="color:#666;font-size:13px">{escape(b.get("qty", ""))}</span>', "flex:1;")
-            for b in req.bundle_items
+            _card(f'📦<p style="font-weight:600;margin:8px 0 2px">{escape(b["name"])}</p><span style="color:#666;font-size:13px">{escape(b.get("qty", ""))}</span>', "flex:1 1 140px;")
+            for b in bundle
         )
         out["bundle"] = f'<section class="bundle"><h2>구성품 안내</h2><div class="bundle-items">{items}</div></section>'
 
