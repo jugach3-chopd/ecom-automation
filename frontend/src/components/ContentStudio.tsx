@@ -199,7 +199,26 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     ]);
 
     if (analysisRes.status === "fulfilled") setAnalysisResult(analysisRes.value);
-    if (thumbRes.status === "fulfilled") setThumbnailVariants(thumbRes.value.variants || []);
+    if (thumbRes.status === "fulfilled") {
+      const variants = thumbRes.value.variants || [];
+      setThumbnailVariants(variants);
+      // Async: generate AI images one by one in background
+      variants.forEach((v: any, i: number) => {
+        fetch("/api/v1/content/image/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt: v.prompt, negative_prompt: v.negative_prompt,
+            width: v.dimensions?.[0] || 800, height: v.dimensions?.[1] || 800,
+            category, product_name: productName, variant: i,
+          }),
+        }).then(r => r.json()).then(img => {
+          setThumbnailVariants(prev => prev.map((pv: any, pi: number) =>
+            pi === i ? { ...pv, generated_image: img } : pv
+          ));
+        }).catch(() => {});
+      });
+    }
     if (detailRes.status === "fulfilled") {
       setDetailHtml(detailRes.value.html || "");
       setDetailSections(detailRes.value.sections || []);
@@ -291,7 +310,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
               <option value="amazon">Amazon</option>
             </select>
           </label>
-          <button onClick={generateAll} disabled={loading} style={{ padding: "10px 24px", fontSize: 15 }}>
+          <button onClick={() => generateAll()} disabled={loading} style={{ padding: "10px 24px", fontSize: 15 }}>
             {loading ? "생성 중..." : "콘텐츠 생성"}
           </button>
         </div>
@@ -605,6 +624,14 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                               width: 140, height: 140, objectFit: "contain", marginBottom: 16,
                               filter: "drop-shadow(0 4px 12px rgba(0,0,0,0.15))",
                             }} />
+                          ) : v.generated_image?.url ? (
+                            <img src={v.generated_image.url} alt={product} style={{
+                              width: 180, height: 180, objectFit: "cover", borderRadius: 12, marginBottom: 12,
+                              filter: "drop-shadow(0 4px 12px rgba(0,0,0,0.15))",
+                            }} />
+                          ) : v.generated_image?.svg ? (
+                            <div style={{ width: 140, height: 140, marginBottom: 8 }}
+                              dangerouslySetInnerHTML={{ __html: v.generated_image.svg }} />
                           ) : v.product_svg ? (
                             <div style={{ width: 140, height: 140, marginBottom: 8 }}
                               dangerouslySetInnerHTML={{ __html: v.product_svg }} />

@@ -54,6 +54,10 @@ UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads" / "products"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/api/v1/uploads/files", StaticFiles(directory=str(UPLOAD_DIR)), name="product-uploads")
 
+GENERATED_DIR = Path(__file__).resolve().parent.parent / "generated_images"
+GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/generated", StaticFiles(directory=str(GENERATED_DIR)), name="generated-images")
+
 
 @app.get("/")
 async def root():

@@ -6,6 +6,7 @@ from app.services.content_analysis import run_full_analysis
 from app.services.thumbnail_generator import ThumbnailSpec, ThumbnailStyle, generate_thumbnail_variants
 from app.services.detail_page_generator import DetailPageRequest, get_section_order, generate_detail_page_html
 from app.services.ai_copywriter import CopyRequest, build_copy_prompt, validate_copy, parse_copy_response, GeneratedCopy, generate_fallback_copy, generate_copy as ai_generate_copy
+from app.services.ai_image_gen import generate_thumbnail_images, generate_product_image, get_provider_status
 
 router = APIRouter(prefix="/content", tags=["content"])
 
@@ -68,7 +69,22 @@ async def generate_thumbnails(data: dict):
     )
     analysis = data.get("analysis_patterns", {})
     variants = generate_thumbnail_variants(spec, analysis, count=data.get("count", 3))
-    return {"variants": variants}
+    return {"variants": variants, "providers": get_provider_status()}
+
+
+@router.post("/image/generate")
+async def generate_single_image(data: dict):
+    """Generate a single AI product image. Called per-thumbnail asynchronously."""
+    result = await generate_product_image(
+        prompt=data.get("prompt", ""),
+        negative_prompt=data.get("negative_prompt", ""),
+        width=data.get("width", 800),
+        height=data.get("height", 800),
+        category=data.get("category", "electronics"),
+        product_name=data.get("product_name", ""),
+        variant=data.get("variant", 0),
+    )
+    return result
 
 
 @router.post("/detail-page/generate")
