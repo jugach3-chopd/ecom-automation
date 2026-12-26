@@ -67,23 +67,98 @@ CATEGORY_PHOTO_HINTS = {
 }
 
 
+_PRODUCT_NAME_EN: dict[str, dict[str, str]] = {
+    "electronics": {
+        "default": "wireless bluetooth earbuds",
+        "이어폰": "wireless bluetooth earbuds, TWS earphones, charging case",
+        "헤드폰": "over-ear headphones, premium wireless headset",
+        "스피커": "portable bluetooth speaker, cylindrical design",
+        "충전": "fast charging cable and adapter, USB-C",
+        "마우스": "ergonomic wireless mouse, sleek design",
+        "키보드": "mechanical keyboard, RGB backlit keys",
+        "모니터": "ultra-wide curved monitor, thin bezel",
+        "태블릿": "tablet device, slim design, digital stylus",
+        "카메라": "mirrorless digital camera, lens attached",
+        "워치": "smartwatch, round face, sport band",
+        "블루투스": "wireless bluetooth earbuds with charging case",
+        "필름": "screen protector film, tempered glass, smartphone accessory",
+        "보호": "protective case, transparent phone case",
+    },
+    "fashion": {
+        "default": "fashion clothing item on mannequin",
+        "셔츠": "men's dress shirt, cotton fabric, folded neatly",
+        "바지": "slim fit pants, tailored trousers",
+        "원피스": "elegant women's dress, flowing fabric",
+        "자켓": "stylish winter jacket, padded down jacket",
+        "코트": "long wool coat, classic design",
+        "니트": "cozy knit sweater, cable knit pattern",
+        "티셔츠": "casual t-shirt, cotton, clean design",
+        "신발": "trendy sneakers, modern athletic shoes",
+        "가방": "leather handbag, premium quality",
+        "모자": "baseball cap, embroidered logo",
+    },
+    "food": {
+        "default": "packaged food product, clean label design",
+        "과자": "snack package, colorful crispy chips",
+        "라면": "instant noodle package, Korean ramen",
+        "커피": "premium coffee beans package, roasted",
+        "차": "tea box package, herbal tea bags",
+        "과일": "fresh fruit package, organic",
+        "견과": "mixed nuts package, healthy snack",
+        "프로틴": "protein powder container, fitness supplement",
+        "비타민": "vitamin supplement bottle, health pills",
+        "건강": "health supplement bottle, natural ingredients",
+    },
+    "beauty": {
+        "default": "skincare product bottle, cosmetic packaging",
+        "크림": "moisturizing face cream jar, luxury skincare",
+        "세럼": "facial serum dropper bottle, glass packaging",
+        "로션": "body lotion pump bottle, smooth texture",
+        "스킨": "skin toner bottle, clear liquid",
+        "마스크": "sheet mask package, facial treatment",
+        "립": "lipstick tube, vibrant color cosmetic",
+        "선크림": "sunscreen tube, SPF protection, UV care",
+        "샴푸": "shampoo bottle, hair care product",
+        "향수": "perfume bottle, elegant glass fragrance",
+    },
+    "home": {
+        "default": "home decor product, modern minimalist design",
+        "조명": "modern table lamp, warm ambient light",
+        "커튼": "sheer curtain panel, light filtering fabric",
+        "쿠션": "decorative throw pillow, textured fabric",
+        "매트": "yoga mat rolled up, exercise equipment",
+        "식기": "ceramic dinnerware set, plates and bowls",
+        "컵": "ceramic coffee mug, minimalist design",
+        "화분": "indoor plant pot, succulent planter",
+        "디퓨저": "reed diffuser bottle, home fragrance",
+        "수납": "storage organizer box, closet system",
+    },
+}
+
+
+def _translate_product_for_prompt(product_name: str, category: str) -> str:
+    """Convert Korean product name to English prompt description."""
+    cat_map = _PRODUCT_NAME_EN.get(category, _PRODUCT_NAME_EN["electronics"])
+    text = product_name.lower()
+    for kr_key, en_desc in cat_map.items():
+        if kr_key == "default":
+            continue
+        if kr_key in text:
+            return en_desc
+    return cat_map.get("default", "product")
+
+
 def build_thumbnail_prompt(spec: ThumbnailSpec, analysis_patterns: dict) -> tuple[str, str]:
-    """Build Stable Diffusion prompt from spec + TOP30 analysis patterns."""
+    """Build image generation prompt from spec + TOP30 analysis patterns."""
     style_config = STYLE_PROMPTS.get(spec.style, STYLE_PROMPTS[ThumbnailStyle.CLEAN_WHITE])
+    cat = _detect_category(spec)
 
+    product_en = _translate_product_for_prompt(spec.product_name, cat)
     base_elements = [style_config["base"]]
-    base_elements.append(spec.product_name)
+    base_elements.append(product_en)
 
-    # Category-specific photography direction
-    for cat, hint in CATEGORY_PHOTO_HINTS.items():
-        if cat in spec.product_name.lower() or cat in " ".join(spec.keywords).lower():
-            base_elements.append(hint)
-            break
-    else:
-        base_elements.append(CATEGORY_PHOTO_HINTS.get("electronics", ""))
-
-    if spec.keywords:
-        base_elements.append(", ".join(spec.keywords[:3]))
+    hint = CATEGORY_PHOTO_HINTS.get(cat, CATEGORY_PHOTO_HINTS["electronics"])
+    base_elements.append(hint)
 
     comp = analysis_patterns.get("composition", "center")
     if comp == "flat-lay":
