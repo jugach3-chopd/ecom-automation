@@ -29,7 +29,8 @@ const parseCopy = (raw: any) => {
       hero: { headline: str(page?.hero?.headline), sub_headline: str(page?.hero?.sub_headline) },
       usp_3: items(page?.usp_3, ["title", "desc"]), scenario: items(page?.scenario, ["text"]),
       qa: items(page?.qa, ["question", "answer"]), certification: items(page?.certification, ["text", "number"]),
-      review_highlight: items(page?.review_highlight, ["text", "reviewer", "stars"]), bundle: items(page?.bundle, ["name", "qty"]), cta: { headline: str(page?.cta?.headline) },
+      review_highlight: items(page?.review_highlight, ["text", "reviewer", "stars"]), bundle: items(page?.bundle, ["name", "qty"]),
+      comparison: { ...items(page?.comparison, ["feature", "ours", "theirs"]), label: str(page?.comparison?.label) }, cta: { headline: str(page?.cta?.headline) },
       ...(Array.isArray(page?.order) && { order: page.order.slice(0, 20).map(str) }),
     },
   };

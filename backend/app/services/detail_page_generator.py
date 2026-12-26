@@ -37,7 +37,7 @@ class DetailPageRequest:
 SELLER_SECTIONS = ("spec", "certification", "review_highlight", "comparison", "bundle")
 
 # The same limits are in ContentEditors.tsx.
-MAX_ITEMS = {"usp_3": 6, "scenario": 8, "qa": 10, "certification": 6, "review_highlight": 6, "bundle": 10}
+MAX_ITEMS = {"usp_3": 6, "scenario": 8, "qa": 10, "certification": 6, "review_highlight": 6, "bundle": 10, "comparison": 8}
 
 HERO_GRADIENTS = {
     "electronics": "linear-gradient(135deg, #0f0c29, #302b63, #24243e)",
@@ -51,7 +51,9 @@ HERO_GRADIENTS = {
 CSS = """
 <style>
   .detail-page { max-width: 860px; margin: 0 auto; font-family: 'Pretendard', sans-serif; color: #333; word-break: keep-all; }
-  .detail-page h2 { color: inherit; }
+  .detail-page h2, .detail-page h3, .detail-page th { color: inherit; }
+  .detail-page th { font-size: 14px; letter-spacing: normal; text-transform: none; }
+  .detail-page tr:hover td { background: none; }
   .hero { position: relative; text-align: center; }
   .usp { padding: 60px 20px; background: #f8f9fa; }
   .usp-grid { display: grid; gap: 30px; text-align: center; }
@@ -68,7 +70,7 @@ CSS = """
   .scenario-item img { width: 100%; border-radius: 12px; }
   .comparison { padding: 40px 20px; }
   .compare-table { width: 100%; border-collapse: collapse; text-align: center; }
-  .compare-table th, .compare-table td { padding: 12px; border: 1px solid #eee; }
+  .compare-table th, .compare-table td { text-align: center; padding: 12px; border: 1px solid #eee; }
   .compare-table .ours { color: #22c55e; font-weight: 700; }
   .compare-table .theirs { color: #999; }
   .reviews { padding: 60px 20px; background: #f8f9fa; }
@@ -137,14 +139,16 @@ def _render_sections(req: DetailPageRequest, copy: dict[str, dict]) -> dict[str,
         items = "".join(_card(f'<p style="margin:0;font-size:15px;font-weight:600;color:#333">{escape(s["text"])}</p>', "background:#fff;") for s in scenarios[:MAX_ITEMS["scenario"]])
         out["scenario"] = f'<section class="scenario"><h2>이런 분께 추천합니다</h2><div class="scenario-grid">{items}</div></section>'
 
-    if req.comparison:
+    comparison = req.comparison or copy.get("comparison", {}).get("items", [])[:MAX_ITEMS["comparison"]]
+    if comparison:
+        other = escape(copy.get("comparison", {}).get("label") or "일반 제품")
         rows = "".join(
             f'<tr><td>{escape(r["feature"])}</td><td class="ours">{escape(r["ours"])}</td><td class="theirs">{escape(r["theirs"])}</td></tr>'
-            for r in req.comparison
+            for r in comparison
         )
         out["comparison"] = (
             f'<section class="comparison"><h2>비교해 보세요</h2><table class="compare-table"><thead><tr><th></th><th>{name}</th>'
-            f'<th>일반 제품</th></tr></thead><tbody>{rows}</tbody></table></section>'
+            f'<th>{other}</th></tr></thead><tbody>{rows}</tbody></table></section>'
         )
 
     def seller_items(section: str) -> list[dict]:

@@ -1074,7 +1074,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                 {missingSections.length > 0 && (
                   <div style={{ marginTop: 12, fontSize: 12, lineHeight: 1.6, color: "var(--text-secondary)" }}>
                     넣지 않은 섹션: {missingSections.map((s) => sectionLabels[s] || s).join(", ")}.
-                    지어내면 허위 광고가 되므로 비워 두었습니다. 인증, 리뷰, 구성품은 &quot;문구 수정&quot;에서, 상품 정보는 위 입력칸에서 실제 내용으로 넣을 수 있습니다.
+                    지어내면 허위 광고가 되므로 비워 두었습니다. 인증, 리뷰, 구성품, 경쟁 비교는 &quot;문구 수정&quot;에서, 상품 정보는 위 입력칸에서 실제 내용으로 넣을 수 있습니다.
                   </div>
                 )}
               </div>

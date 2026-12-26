@@ -19,12 +19,13 @@ export const tidyPage = (page: any) => {
   return {
     ...page, usp_3: keep(page.usp_3, ["title"]), scenario: keep(page.scenario, ["text"]), qa: keep(page.qa, ["question", "answer"]),
     certification: keep(page.certification, ["text"]), review_highlight: keep(page.review_highlight, ["text"]), bundle: keep(page.bundle, ["name"]),
+    comparison: { ...page.comparison, ...keep(page.comparison, ["feature", "ours", "theirs"]) },
   };
 };
 
 /** The sections only the seller can write. They stay when the same product is generated again. */
 export const sellerSections = (page: any) =>
-  Object.fromEntries(["certification", "review_highlight", "bundle"].filter((s) => page?.[s]).map((s) => [s, page[s]]));
+  Object.fromEntries(["certification", "review_highlight", "bundle", "comparison"].filter((s) => page?.[s]).map((s) => [s, page[s]]));
 
 export const COPY_FIELDS = ["title", "sub_title", "description", "cta_text", "bullet_points"];
 export const SEO_FIELDS = ["seo_title", "seo_description", "tags"];
@@ -87,6 +88,7 @@ const SECTIONS: Record<string, { title: string; item: string; max: number; blank
   certification: { title: "인증", item: "인증", max: 6, blank: { text: "", number: "" }, hint: "실제로 받은 인증만 쓰세요. 인증번호를 함께 쓰면 구매자가 확인할 수 있습니다." },
   review_highlight: { title: "구매자 리뷰", item: "리뷰", max: 6, blank: { text: "", reviewer: "", stars: "" }, hint: "실제 구매자가 남긴 리뷰만 옮겨 쓰세요. 지어낸 리뷰는 허위 광고가 됩니다." },
   bundle: { title: "구성품", item: "구성품", max: 10, blank: { name: "", qty: "" } },
+  comparison: { title: "경쟁 비교", item: "비교", max: 8, blank: { feature: "", ours: "", theirs: "" }, hint: "확인할 수 있는 사실만 쓰세요. 근거 없이 다른 제품을 낮추면 부당한 비교 광고가 될 수 있습니다." },
 };
 
 /** Same rule as detail_page_generator.py, so a move shows at once. */
@@ -214,9 +216,19 @@ export function PageEditor({ page, onChange, reset, sections, labels }: {
           <EditField label="수량 (선택)" value={b.qty} onChange={(qty) => change({ qty })} />
         </div>
       ))}
+      {itemGroup("comparison", (c, change, focus, label) => (
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+          <EditField label={`${label} 기준`} autoFocus={focus} value={c.feature} onChange={(feature) => change({ feature })} />
+          <EditField label="내 제품" value={c.ours} onChange={(ours) => change({ ours })} />
+          <EditField label="비교 대상" value={c.theirs} onChange={(theirs) => change({ theirs })} />
+        </div>
+      ))}
+      {page.comparison?.items?.length > 0 && (
+        <EditField label="비교 대상 이름 (비우면 '일반 제품')" value={page.comparison.label || ""} onChange={(label) => set("comparison", { label })} />
+      )}
       {group("맨 아래 문구", <EditField label="구매 유도 문구" value={page.cta.headline} onChange={(headline) => set("cta", { headline })} />)}
       <p style={{ fontSize: 12, margin: 0, color: "var(--text-secondary)" }}>
-        빈 항목은 상세페이지에 나오지 않습니다. 질문은 답변까지 써야 나옵니다.
+        빈 항목은 상세페이지에 나오지 않습니다. 질문은 답변까지, 비교는 세 칸을 모두 써야 나옵니다.
       </p>
       {reset}
     </div>
