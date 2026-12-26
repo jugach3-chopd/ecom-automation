@@ -11,7 +11,7 @@ type ImageState = { status: Status; url?: string };
 type ImageJob = { role: string; prompt: string };
 type Text = Record<string, string>;
 type Edit = { text: Text; edited: boolean; onEdit: (value: Text) => void; onReset: () => void };
-type Field = { key: string; label: string; rows?: number };
+type Field = { key: string; label: string; rows?: number; numeric?: boolean };
 type Photo = { id: string; name: string; url: string };
 
 const PLATFORMS: Record<string, string> = {
@@ -110,24 +110,25 @@ function EditToggle({ label, open, onToggle }: { label: string; open: boolean; o
   return (
     <button type="button" aria-expanded={open} aria-label={label} onClick={onToggle}
       style={{ fontSize: 12, padding: "4px 10px", whiteSpace: "nowrap", background: "var(--surface-2)", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
-      {open ? "수정 닫기" : "문구 수정"}
+      {open ? "수정 닫기" : "수정"}
     </button>
   );
 }
 
 function EditFields({ fields, edit }: { fields: Field[]; edit: Edit }) {
-  const props = (key: string) => ({
+  const props = (key: string, numeric = false) => ({
     value: edit.text[key],
-    onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => edit.onEdit({ ...edit.text, [key]: e.target.value }),
+    onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+      edit.onEdit({ ...edit.text, [key]: numeric ? e.target.value.replace(/[^\d.]/g, "") : e.target.value }),
   });
   return (
     <div style={{ display: "grid", gap: 6, marginTop: 6, fontSize: 12 }}>
-      {fields.map(({ key, label, rows }) => (
+      {fields.map(({ key, label, rows, numeric }) => (
         <label key={key} style={{ display: "grid", gap: 4 }}>
           <span style={muted}>{label}</span>
           {rows
             ? <textarea rows={rows} {...props(key)} style={{ width: "100%", fontSize: 13, lineHeight: 1.6, resize: "vertical", boxSizing: "border-box" }} />
-            : <input {...props(key)} style={{ width: "100%", fontSize: 13 }} />}
+            : <input {...props(key, numeric)} inputMode={numeric ? "decimal" : undefined} style={{ width: numeric ? 96 : "100%", fontSize: 13 }} />}
         </label>
       ))}
       <button type="button" onClick={edit.onReset} disabled={!edit.edited}
@@ -138,28 +139,35 @@ function EditFields({ fields, edit }: { fields: Field[]; edit: Edit }) {
   );
 }
 
-function Scene({ number, duration, edit }: { number: number; duration: number; edit: Edit }) {
+const seconds = (edit: Edit) => Number(edit.text.duration) || 0;
+
+function Scene({ number, count, edit, onMove }: { number: number; count: number; edit: Edit; onMove: (step: number) => void }) {
   const [editing, setEditing] = useState(false);
   const { text } = edit;
   return (
-    <li style={{ display: "grid", gridTemplateColumns: "48px minmax(0, 1fr) auto", gap: 12, padding: "14px 0", borderTop: "1px solid var(--border)", alignItems: "start" }}>
-      <div style={{ fontSize: 13, ...muted }}>{number}컷<br />{duration}초</div>
+    <li style={{ display: "flex", flexWrap: "wrap", gap: 12, padding: "14px 0", borderTop: "1px solid var(--border)", alignItems: "start" }}>
+      <div style={{ width: 48, fontSize: 13, ...muted }}>{number}컷<br />{seconds(edit)}초</div>
       {editing ? (
         // Own row at full width, so the fields stay usable on a phone.
-        <div style={{ gridColumn: "1 / -1", gridRow: 2 }}>
+        <div style={{ flexBasis: "100%", order: 1 }}>
           <EditFields edit={edit} fields={[
-            { key: "text_overlay", label: "자막" }, { key: "narration", label: "내레이션", rows: 2 }, { key: "description", label: "화면", rows: 2 },
+            { key: "duration", label: "길이(초)", numeric: true }, { key: "text_overlay", label: "자막" }, { key: "narration", label: "내레이션", rows: 2 }, { key: "description", label: "화면", rows: 2 },
           ]} />
         </div>
       ) : (
-        <div style={{ display: "grid", gap: 4, fontSize: 14, lineHeight: 1.6, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+        <div style={{ flex: "1 1 220px", display: "grid", gap: 4, fontSize: 14, lineHeight: 1.6, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
           <strong style={{ fontSize: 16 }}>{text.text_overlay}</strong>
           {text.narration && <span>{text.narration}</span>}
           <span style={{ fontSize: 13, ...muted }}>화면: {text.description}</span>
         </div>
       )}
-      <div style={{ gridColumn: 3, gridRow: 1 }}>
-        <EditToggle label={`${number}컷 문구 수정`} open={editing} onToggle={() => setEditing(!editing)} />
+      <div style={{ display: "flex", gap: 6, marginLeft: "auto" }}>
+        {[[-1, "↑", "위로"], [1, "↓", "아래로"]].map(([step, icon, label]) => (
+          <button key={label} type="button" aria-label={`${number}컷 ${label} 이동`} onClick={() => onMove(Number(step))}
+            disabled={number + Number(step) < 1 || number + Number(step) > count}
+            style={{ fontSize: 12, padding: "4px 10px", background: "var(--surface-2)", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>{icon}</button>
+        ))}
+        <EditToggle label={`${number}컷 수정`} open={editing} onToggle={() => setEditing(!editing)} />
       </div>
     </li>
   );
@@ -268,6 +276,8 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const [photoError, setPhotoError] = useState("");
   const [choices, setChoices] = useState<Record<string, string>>({});
   const [edits, setEdits] = useState<Record<string, Text>>({});
+  // Scene order per script, as indexes into the original scenes.
+  const [orders, setOrders] = useState<Record<number, number[]>>({});
   const fileInput = useRef<HTMLInputElement>(null);
   const photosRef = useRef<Photo[]>([]);
   photosRef.current = photos;
@@ -322,7 +332,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     const current = () => run === runId.current;
     const mark = (key: string, value: Status) => setStatus((prev) => ({ ...prev, [key]: value }));
 
-    setTrends(null); setVideos([]); setCarousels([]); setImages({}); setImageJobs([]); setChoices({}); setEdits({});
+    setTrends(null); setVideos([]); setCarousels([]); setImages({}); setImageJobs([]); setChoices({}); setEdits({}); setOrders({});
     setVideoIdx(0); setImageIdx(0);
     setStatus({ trend: "loading", video: "loading", image: "loading" });
 
@@ -381,10 +391,23 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     onEdit: (value) => setEdits((prev) => ({ ...prev, [key]: value })),
     onReset: () => setEdits(({ [key]: _, ...rest }) => rest),
   });
-  const scenes = (video?.script.scenes || []).map((s: any, i: number) => ({
-    duration: s.duration_sec,
-    edit: editOf(`scene-${videoIdx}-${i}`, { text_overlay: s.text_overlay || "", narration: s.narration || "", description: s.description || "" }),
-  }));
+  const originalScenes: any[] = video?.script.scenes || [];
+  const order = orders[videoIdx] || originalScenes.map((_, i) => i);
+  const scenes = order.map((id) => {
+    const s = originalScenes[id];
+    return {
+      id,
+      edit: editOf(`scene-${videoIdx}-${id}`, {
+        duration: String(s.duration_sec), text_overlay: s.text_overlay || "", narration: s.narration || "", description: s.description || "",
+      }),
+    };
+  });
+  const totalSeconds = Math.round(scenes.reduce((sum, { edit }) => sum + seconds(edit), 0) * 10) / 10;
+  const moveScene = (from: number, step: number) => {
+    const next = [...order];
+    [next[from], next[from + step]] = [next[from + step], next[from]];
+    setOrders((prev) => ({ ...prev, [videoIdx]: next }));
+  };
   const captions = [
     ...videos.map((v: any) => ({ label: `영상 ${v.variant} · ${VIDEO_TYPES[v.video_type] || v.video_type}`, text: v.caption.caption })),
     ...carousels.map((v: any) => ({ label: `캐러셀 ${v.variant} · ${v.template_name}`, text: v.caption.caption })),
@@ -475,13 +498,19 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
                   </div>
                   <div className="card">
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-                      <h2 style={{ margin: 0 }}>{video.script.total_duration}초 · {video.script.scenes.length}컷</h2>
-                      <CopyButton text={scenes.map(({ duration, edit }: { duration: number; edit: Edit }, i: number) =>
-                        `[${i + 1}컷 ${duration}초]\n화면: ${edit.text.description}\n자막: ${edit.text.text_overlay}\n내레이션: ${edit.text.narration || "-"}`).join("\n\n")} />
+                      <h2 style={{ margin: 0 }}>{totalSeconds}초 · {scenes.length}컷</h2>
+                      <span style={{ display: "flex", gap: 6 }}>
+                        {order.some((id, i) => id !== i) && (
+                          <button type="button" onClick={() => setOrders(({ [videoIdx]: _, ...rest }) => rest)}
+                            style={{ fontSize: 12, padding: "4px 10px", background: "transparent", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>원래 순서로</button>
+                        )}
+                        <CopyButton text={scenes.map(({ edit }, i) =>
+                          `[${i + 1}컷 ${seconds(edit)}초]\n화면: ${edit.text.description}\n자막: ${edit.text.text_overlay}\n내레이션: ${edit.text.narration || "-"}`).join("\n\n")} />
+                      </span>
                     </div>
                     <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>
-                      {scenes.map(({ duration, edit }: { duration: number; edit: Edit }, i: number) => (
-                        <Scene key={`${videoIdx}-${i}`} number={i + 1} duration={duration} edit={edit} />
+                      {scenes.map(({ id, edit }, i) => (
+                        <Scene key={`${videoIdx}-${id}`} number={i + 1} count={scenes.length} edit={edit} onMove={(step) => moveScene(i, step)} />
                       ))}
                     </ol>
                   </div>
