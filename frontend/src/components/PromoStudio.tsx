@@ -4,7 +4,7 @@ import { type ChangeEvent, type Ref, useEffect, useRef, useState } from "react";
 import { load, loadAll, remove, save } from "@/lib/browserStore";
 import {
   ADDED_SCENE, blankResult, ImportError, MAX_PHOTOS, readExport, restoreFiles,
-  type ImageJob, type ImageState, type Result, type SavedPhoto, type Status, type Text,
+  type ImageFiles, type ImageJob, type ImageState, type Result, type SavedPhoto, type Status, type Text,
 } from "@/lib/promoResult";
 
 interface PromoStudioProps {
@@ -42,6 +42,7 @@ const VARIANTS = 3;
 // Change the version when the saved shape changes, so old data is not restored into new code.
 const RESULT_KEY = "promo-result-v2:";
 const PHOTOS_KEY = "promo-result-photos-v2:";
+const IMAGES_KEY = "promo-result-images-v2:";
 const CURRENT_KEY = "promo-current-v2";
 // The first saved version kept a single result under these keys.
 const OLD_STATE_KEY = "promo-state-v1";
@@ -50,6 +51,8 @@ const OLD_PHOTOS_KEY = "promo-photos-v1";
 type SavedItem = { id: string; name: string; createdAt: number };
 
 const newId = () => `${Date.now()}-${Math.random()}`;
+
+const keysOf = (id: string) => [RESULT_KEY + id, PHOTOS_KEY + id, IMAGES_KEY + id];
 
 const nameOf = (result: { resultName: string; product: string }) => result.resultName || result.product.trim();
 
@@ -353,16 +356,22 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const photosRef = useRef<Photo[]>([]);
   photosRef.current = photos;
+  // Only results opened from a file have these; other AI images stay on the server.
+  const [imageFiles, setImageFiles] = useState<ImageFiles>({});
+  const imageUrls = useRef<string[]>([]);
 
   useEffect(() => () => {
     mounted.current = false;
     runId.current += 1;
-    photosRef.current.forEach((p) => URL.revokeObjectURL(p.url));
+    [...photosRef.current.map((p) => p.url), ...imageUrls.current].forEach((url) => URL.revokeObjectURL(url));
   }, []);
 
-  const show = (id: string, result: Result, savedPhotos: SavedPhoto[]) => {
+  const show = (id: string, result: Result, savedPhotos: SavedPhoto[], files: ImageFiles = {}) => {
     runId.current += 1;
-    photosRef.current.forEach((p) => URL.revokeObjectURL(p.url));
+    [...photosRef.current.map((p) => p.url), ...imageUrls.current].forEach((url) => URL.revokeObjectURL(url));
+    const fromFiles = Object.entries(files).map(([role, file]) => [role, { status: "done" as Status, url: URL.createObjectURL(file) }] as const);
+    imageUrls.current = fromFiles.map(([, image]) => image.url);
+    setImageFiles(files);
     setPhotos(savedPhotos.map((p) => ({ ...p, url: URL.createObjectURL(p.file) })));
     setPhotoError("");
     setResultId(id); setCreatedAt(result.createdAt);
@@ -380,8 +389,10 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
       video: settle(result.status.video, result.videos.length > 0),
       image: settle(result.status.image, result.carousels.length > 0),
     });
-    setImages(Object.fromEntries(Object.entries(result.images)
-      .map(([role, image]) => [role, { ...image, status: settle(image.status, false) }])));
+    setImages({
+      ...Object.fromEntries(Object.entries(result.images).map(([role, image]) => [role, { ...image, status: settle(image.status, false) }])),
+      ...Object.fromEntries(fromFiles),
+    });
     setRestored(true);
   };
 
@@ -390,9 +401,11 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const openResult = async (id: string) => {
     setRestored(false);
     try {
-      const [result, savedPhotos] = await Promise.all([load<Result>(RESULT_KEY + id), load<SavedPhoto[]>(PHOTOS_KEY + id)]);
+      const [result, savedPhotos, files] = await Promise.all([
+        load<Result>(RESULT_KEY + id), load<SavedPhoto[]>(PHOTOS_KEY + id), load<ImageFiles>(IMAGES_KEY + id),
+      ]);
       if (!mounted.current) return;
-      if (result) show(id, result, savedPhotos || []);
+      if (result) show(id, result, savedPhotos || [], files);
       else showBlank();
     } catch {
       if (!mounted.current) return;
@@ -407,7 +420,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     // Stop saving the open result first, so it is not written back after the delete.
     if (item.id === resultId) setRestored(false);
     try {
-      await remove(RESULT_KEY + item.id, PHOTOS_KEY + item.id);
+      await remove(...keysOf(item.id));
     } catch {
       setSaveFailed(true);
       setRestored(true);
@@ -455,7 +468,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
       if (!old) return [{ id: resultId, name, createdAt }, ...prev];
       return old.name === name ? prev : prev.map((item) => (item === old ? { ...item, name } : item));
     });
-    (worthSaving ? save(RESULT_KEY + resultId, currentResult()) : remove(RESULT_KEY + resultId, PHOTOS_KEY + resultId)).catch(() => setSaveFailed(true));
+    (worthSaving ? save(RESULT_KEY + resultId, currentResult()) : remove(...keysOf(resultId))).catch(() => setSaveFailed(true));
   }, [restored, worthSaving, resultId, createdAt, product, platform, usps, price, section, trends, videos, carousels, imageJobs, images, status,
     videoIdx, imageIdx, resultName, interrupted, choices, edits, orders, beforeRemoval]);
 
@@ -468,6 +481,11 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     if (!restored || !worthSaving) return;
     save(PHOTOS_KEY + resultId, photos.map(({ id, name, file }) => ({ id, name, file }))).catch(() => setSaveFailed(true));
   }, [restored, worthSaving, resultId, photos]);
+
+  useEffect(() => {
+    if (!restored || !worthSaving || Object.keys(imageFiles).length === 0) return;
+    save(IMAGES_KEY + resultId, imageFiles).catch(() => setSaveFailed(true));
+  }, [restored, worthSaving, resultId, imageFiles]);
 
   const addPhotos = async (files: File[]) => {
     const room = MAX_PHOTOS - photos.length;
@@ -517,7 +535,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     const current = () => run === runId.current;
     const mark = (key: string, value: Status) => setStatus((prev) => ({ ...prev, [key]: value }));
 
-    setTrends(null); setVideos([]); setCarousels([]); setImages({}); setImageJobs([]); setChoices({}); setEdits({}); setOrders({}); setBeforeRemoval({});
+    setTrends(null); setVideos([]); setCarousels([]); setImages({}); setImageFiles({}); setImageJobs([]); setChoices({}); setEdits({}); setOrders({}); setBeforeRemoval({});
     setVideoIdx(0); setImageIdx(0);
     setStatus({ trend: "loading", video: "loading", image: "loading" });
 
@@ -670,13 +688,14 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const importResult = async (file: File) => {
     setImportError(""); setImporting(true);
     try {
-      const { result, photos: imported } = await readExport(file);
-      // AI images stay on the server that made them. Missing ones can be generated again.
+      const { result, photos: imported, imageFiles: files } = await readExport(file);
+      // Images missing from the file may still be on this server. If not, they can be generated again.
       await Promise.all(Object.entries(result.images).map(async ([role, image]) => {
+        if (files[role]) return;
         const found = await fetch(image.url!, { method: "HEAD" }).then((res) => res.ok, () => false);
         if (!found) result.images[role] = { status: "error" };
       }));
-      if (mounted.current) show(newId(), result, imported);
+      if (mounted.current) show(newId(), result, imported, files);
     } catch (error) {
       if (!(error instanceof ImportError)) console.error("import failed", error);
       setImportError(error instanceof ImportError ? error.message : "파일을 불러오지 못했습니다. 다시 시도해 주세요.");
