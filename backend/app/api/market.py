@@ -4,6 +4,7 @@ import csv
 import io
 import json
 from datetime import datetime
+from urllib.parse import quote
 
 from fastapi import APIRouter, Query
 from fastapi.responses import StreamingResponse
@@ -34,6 +35,16 @@ PLATFORM_FEES = {
     "coupang": 0.108,
     "amazon": 0.15,
 }
+
+
+def _is_demo(products: list[dict]) -> bool:
+    """Crawlers fall back to made-up sample products when a site blocks them."""
+    return any(p.get("source") == "demo" for p in products)
+
+
+def _attachment(filename: str) -> dict[str, str]:
+    # Headers are Latin-1 only, so a Korean name goes in the RFC 5987 form.
+    return {"Content-Disposition": f"attachment; filename=\"export\"; filename*=UTF-8''{quote(filename, safe='')}"}
 
 
 @router.get("/analyze")
@@ -152,6 +163,7 @@ async def analyze_keyword(
         "keyword": keyword,
         "platform": platform,
         "product_count": len(products),
+        "is_demo": _is_demo(products),
         "products": products[:20],
         "market_summary": {
             "avg_price": int(avg_price),
@@ -358,6 +370,7 @@ async def export_analysis(
         export_data = {
             "keyword": keyword,
             "platform": platform,
+            "is_demo": _is_demo(products),
             "exported_at": datetime.utcnow().isoformat(),
             "summary": {
                 "avg_price": int(avg_price),
@@ -382,11 +395,13 @@ async def export_analysis(
         return StreamingResponse(
             io.BytesIO(json_bytes),
             media_type="application/json",
-            headers={"Content-Disposition": f'attachment; filename="{keyword}_{platform}_analysis.json"'},
+            headers=_attachment(f"{keyword}_{platform}_analysis.json"),
         )
 
     buf = io.StringIO()
     writer = csv.writer(buf)
+    if _is_demo(products):
+        writer.writerow(["※ 실제 판매 데이터가 아닌 예시 데이터입니다"])
     writer.writerow(["순위", "상품명", "가격", "리뷰수", "셀러", "링크"])
     for i, p in enumerate(products):
         writer.writerow([
@@ -410,7 +425,7 @@ async def export_analysis(
     return StreamingResponse(
         io.BytesIO(csv_bytes),
         media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="{keyword}_{platform}_analysis.csv"'},
+        headers=_attachment(f"{keyword}_{platform}_analysis.csv"),
     )
 
 
@@ -496,6 +511,7 @@ async def compare_keywords(
             "avg_review": int(avg_review),
             "est_margin_pct": round(margin_pct, 1),
             "est_monthly_search": est_search_vol,
+            "is_demo": _is_demo(products),
         })
 
     best = max((r for r in results if "error" not in r), key=lambda r: r["scores"]["total"], default=None)

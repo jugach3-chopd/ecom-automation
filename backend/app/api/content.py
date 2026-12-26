@@ -1,14 +1,26 @@
 """Content analysis & generation API endpoints."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 
 from app.services.content_analysis import run_full_analysis
-from app.services.thumbnail_generator import ThumbnailSpec, ThumbnailStyle, generate_thumbnail_variants
-from app.services.detail_page_generator import DetailPageRequest, get_section_order, generate_detail_page_html
-from app.services.ai_copywriter import CopyRequest, build_copy_prompt, validate_copy, parse_copy_response, GeneratedCopy, generate_fallback_copy, generate_copy as ai_generate_copy
-from app.services.ai_image_gen import generate_thumbnail_images, generate_product_image, get_provider_status
+from app.services.thumbnail_generator import ThumbnailSpec, generate_thumbnail_variants
+from app.services.detail_page_generator import DetailPageRequest, generate_detail_page as build_detail_page
+from app.services.ai_copywriter import CopyRequest, generate_copy as write_copy
+from app.services.ai_image_gen import generate_product_image, get_provider_status
+from app.services.product_identity import describe_product, detect_category
 
 router = APIRouter(prefix="/content", tags=["content"])
+
+
+def _product_name(data: dict) -> str:
+    name = str(data.get("product_name") or "").strip()
+    if not name:
+        raise HTTPException(422, "제품명을 입력하세요")
+    return name[:100]
+
+
+def _category(data: dict, name: str) -> str:
+    return data.get("category_type") or detect_category(name)
 
 
 @router.post("/analyze")
@@ -49,26 +61,17 @@ async def analyze_top30(data: dict):
 
 @router.post("/thumbnail/generate")
 async def generate_thumbnails(data: dict):
-    """Generate thumbnail variants for A/B testing."""
-    competitor = data.get("competitor")
-    badge = data.get("badge_text", "")
-    text_overlay = data.get("text_overlay", "")
-    if competitor and competitor.get("weaknesses"):
-        if not badge:
-            badge = "경쟁사 대비 UP"
-        if not text_overlay:
-            text_overlay = competitor["weaknesses"][0].replace("X ", "").split("—")[0].strip() if competitor["weaknesses"] else ""
-    spec = ThumbnailSpec(
-        product_name=data["product_name"],
-        keywords=data.get("keywords", []),
-        style=ThumbnailStyle(data.get("style", "clean_white")),
+    """Thumbnail concepts. `prompt` is empty when the product could not be identified."""
+    name = _product_name(data)
+    subject, _ = await describe_product(name)
+    variants = generate_thumbnail_variants(ThumbnailSpec(
+        product_name=name,
+        subject=subject,
         platform=data.get("platform", "smartstore"),
-        text_overlay=text_overlay,
-        badge_text=badge,
-        category_type=data.get("category_type", ""),
-    )
-    analysis = data.get("analysis_patterns", {})
-    variants = generate_thumbnail_variants(spec, analysis, count=data.get("count", 3))
+        texts=[t for t in data.get("texts", []) if t],
+        price=data.get("price", 0),
+        original_price=data.get("original_price", 0),
+    ))
     return {"variants": variants, "providers": get_provider_status()}
 
 
@@ -90,63 +93,32 @@ async def generate_single_image(data: dict):
 @router.post("/detail-page/generate")
 async def generate_detail_page(data: dict):
     """Generate a detail page HTML."""
-    req = DetailPageRequest(
-        product_name=data["product_name"],
-        category_type=data.get("category_type", "general"),
-        platform=data.get("platform", "smartstore"),
-        brand=data.get("brand", ""),
-        keywords=data.get("keywords", []),
+    name = _product_name(data)
+    return build_detail_page(DetailPageRequest(
+        product_name=name,
+        category_type=_category(data, name),
         specs=data.get("specs", {}),
         usps=data.get("usps", []),
+        comparison=data.get("comparison", []),
+        certifications=data.get("certifications", []),
         reviews=data.get("reviews", []),
+        bundle_items=data.get("bundle_items", []),
         price=data.get("price", 0),
         original_price=data.get("original_price", 0),
         images=data.get("images", []),
-    )
-    sections = get_section_order(req.category_type, data.get("analysis_sections"))
-    copy_data = data.get("copy_data", {})
-    html = generate_detail_page_html(req, sections, copy_data)
-    return {"html": html, "sections": sections}
+    ), data.get("copy_data", {}))
 
 
 @router.post("/copy/generate")
 async def generate_copy(data: dict):
-    """Generate product copy (returns prompt for Claude API call)."""
-    competitor = data.get("competitor")
-    extra_keywords = list(data.get("keywords", []))
-    if competitor and competitor.get("weaknesses"):
-        for w in competitor["weaknesses"][:3]:
-            clean = w.replace("X ", "").replace("✗ ", "").split("—")[0].strip()
-            if clean and clean not in extra_keywords:
-                extra_keywords.append(clean)
-    req = CopyRequest(
-        product_name=data["product_name"],
-        category=data.get("category", ""),
+    """Write the product copy. `copy.page` is the matching copy_data for /detail-page/generate."""
+    name = _product_name(data)
+    copy = await write_copy(CopyRequest(
+        product_name=name,
         platform=data.get("platform", "smartstore"),
-        keywords=extra_keywords,
-        target_audience=data.get("target_audience", ""),
-        tone=data.get("tone", "professional"),
-        language=data.get("language", "ko"),
-    )
-    prompt = build_copy_prompt(req)
-
-    # If copy_response is provided (from client-side Claude call), parse and validate
-    if "copy_response" in data:
-        copy = parse_copy_response(data["copy_response"])
-        issues = validate_copy(copy, req.platform)
-        return {
-            "copy": {
-                "title": copy.title,
-                "sub_title": copy.sub_title,
-                "description": copy.description,
-                "bullet_points": copy.bullet_points,
-                "tags": copy.tags,
-                "seo_title": copy.seo_title,
-                "seo_description": copy.seo_description,
-                "cta_text": copy.cta_text,
-            },
-            "issues": issues,
-        }
-
-    copy_result = await ai_generate_copy(req)
-    return {"prompt": prompt, "platform_rules": data.get("platform", "smartstore"), "copy": copy_result}
+        usps=data.get("usps", []),
+        specs=data.get("specs", {}),
+        price=data.get("price", 0),
+        improve=data.get("improve", [])[:5],
+    ))
+    return {"copy": copy, "category": _category(data, name), "has_facts": bool(data.get("usps") or data.get("specs"))}

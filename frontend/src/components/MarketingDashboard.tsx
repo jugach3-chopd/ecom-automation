@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import DemoNotice from "@/components/DemoNotice";
 
 const DEMO_METRICS = [
   { channel: "instagram_reels", impressions: 85000, clicks: 3400, conversions: 102, revenue_krw: 3060000, cost_krw: 0, engagement: 5100, views: 68000 },
@@ -8,6 +9,20 @@ const DEMO_METRICS = [
   { channel: "naver_shopping_ad", impressions: 45000, clicks: 1350, conversions: 54, revenue_krw: 1620000, cost_krw: 405000, engagement: 0, views: 0 },
   { channel: "facebook_ad", impressions: 60000, clicks: 900, conversions: 27, revenue_krw: 810000, cost_krw: 300000, engagement: 1200, views: 0 },
 ];
+
+const DEMO_VARIANTS = [
+  { id: "A", name: "제품 리뷰 영상", impressions: 15000, clicks: 600, conversions: 18, engagement: 900 },
+  { id: "B", name: "UGC 스타일 영상", impressions: 15000, clicks: 750, conversions: 22, engagement: 1200 },
+  { id: "C", name: "라이프스타일 영상", impressions: 15000, clicks: 525, conversions: 15, engagement: 1050 },
+];
+
+async function post(path: string, body: unknown) {
+  const res = await fetch(`/api/v1/marketing${path}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
 
 const channelLabel: Record<string, string> = {
   instagram_reels: "릴스", tiktok: "틱톡", youtube_shorts: "쇼츠", instagram_post: "인스타",
@@ -26,6 +41,7 @@ export default function MarketingDashboard({ sharedKeyword }: MarketingDashboard
   }, [sharedKeyword]);
   const [budget, setBudget] = useState(1000000);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [activeSection, setActiveSection] = useState("campaign");
 
   const [campaignPlan, setCampaignPlan] = useState<any>(null);
@@ -36,58 +52,20 @@ export default function MarketingDashboard({ sharedKeyword }: MarketingDashboard
     if (!product.trim()) return;
     setLoading(true);
 
-    const [planRes, perfRes, abRes] = await Promise.allSettled([
-      fetch("/api/v1/marketing/campaign/plan", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ product_name: product, channels: ["instagram_reels", "tiktok", "naver_shopping_ad"], budget_krw: budget, duration_days: 30, goal: "sales" }),
-      }).then(r => r.json()).catch(() => ({
-        plan: { name: `${product} - sales 캠페인`, daily_budget_krw: Math.round(budget / 30), content_mix: { video_review: 0.4, carousel: 0.3, story: 0.2, ad: 0.1 } },
-        budget_allocation: {
-          instagram_reels: { budget_krw: Math.round(budget * 0.4), share_pct: 40, cost_model: "organic" },
-          tiktok: { budget_krw: Math.round(budget * 0.35), share_pct: 35, cost_model: "organic" },
-          naver_shopping_ad: { budget_krw: Math.round(budget * 0.25), share_pct: 25, cost_model: "cpc" },
-        },
-        total_posts: 90,
-      })),
-      fetch("/api/v1/marketing/performance/analyze", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ metrics: DEMO_METRICS, min_roas: 2.0 }),
-      }).then(r => r.json()).catch(() => {
-        const totalRev = DEMO_METRICS.reduce((s, m) => s + m.revenue_krw, 0);
-        const totalCost = DEMO_METRICS.reduce((s, m) => s + m.cost_krw, 0);
-        return {
-          analysis: {
-            summary: { total_impressions: 310000, total_clicks: 9850, total_conversions: 267, total_revenue_krw: totalRev, total_cost_krw: totalCost, overall_ctr: 0.0318, overall_cvr: 0.0271, overall_roas: totalCost ? totalRev / totalCost : 0 },
-            by_channel: Object.fromEntries(DEMO_METRICS.map(m => [m.channel, { impressions: m.impressions, clicks: m.clicks, conversions: m.conversions, revenue_krw: m.revenue_krw, cost_krw: m.cost_krw, ctr: m.clicks / m.impressions, roas: m.cost_krw ? m.revenue_krw / m.cost_krw : 0 }])),
-          },
-          optimization_actions: [],
-        };
-      }),
-      fetch("/api/v1/marketing/ab-test/evaluate", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: "크리에이티브 테스트", test_type: "creative", primary_metric: "ctr",
-          variants: [
-            { id: "A", name: "제품 리뷰 영상", impressions: 15000, clicks: 600, conversions: 18, engagement: 900 },
-            { id: "B", name: "UGC 스타일 영상", impressions: 15000, clicks: 750, conversions: 22, engagement: 1200 },
-            { id: "C", name: "라이프스타일 영상", impressions: 15000, clicks: 525, conversions: 15, engagement: 1050 },
-          ],
-        }),
-      }).then(r => r.json()).catch(() => ({
-        status: "concluded", winner: "B", winner_confidence: 0.97, lift_pct: 25,
-        variants: [
-          { id: "A", name: "제품 리뷰 영상", impressions: 15000, metric_value: 0.04, is_winner: false },
-          { id: "B", name: "UGC 스타일 영상", impressions: 15000, metric_value: 0.05, is_winner: true },
-          { id: "C", name: "라이프스타일 영상", impressions: 15000, metric_value: 0.035, is_winner: false },
-        ],
-        auto_apply: true,
-      })),
-    ]);
-
-    if (planRes.status === "fulfilled") setCampaignPlan(planRes.value);
-    if (perfRes.status === "fulfilled") setPerfResult(perfRes.value);
-    if (abRes.status === "fulfilled") setAbResult(abRes.value);
-    setActiveSection("campaign");
+    setError("");
+    try {
+      const [plan, perf, ab] = await Promise.all([
+        post("/campaign/plan", { product_name: product, channels: ["instagram_reels", "tiktok", "naver_shopping_ad"], budget_krw: budget, duration_days: 30, goal: "sales" }),
+        post("/performance/analyze", { metrics: DEMO_METRICS, min_roas: 2.0 }),
+        post("/ab-test/evaluate", { name: "크리에이티브 테스트", test_type: "creative", primary_metric: "ctr", variants: DEMO_VARIANTS }),
+      ]);
+      setCampaignPlan(plan);
+      setPerfResult(perf);
+      setAbResult(ab);
+      setActiveSection("campaign");
+    } catch {
+      setError("마케팅 분석을 불러오지 못했습니다. 서버가 켜져 있는지 확인하고 다시 시도하세요.");
+    }
     setLoading(false);
   };
 
@@ -108,7 +86,7 @@ export default function MarketingDashboard({ sharedKeyword }: MarketingDashboard
         <div style={{ fontSize: 11, color: "var(--text-tertiary)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6 }}>Marketing Automation</div>
         <h2 style={{ fontSize: 20, marginBottom: 4, fontWeight: 700, letterSpacing: "-0.03em" }}>마케팅 자동화</h2>
         <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 0 }}>
-          제품명과 예산을 입력하면 캠페인 계획, 채널별 성과 분석, A/B 테스트, 최적화 제안을 종합 실행합니다.
+          제품명과 예산을 입력하면 캠페인 계획을 세웁니다. 성과 분석, A/B 테스트, 최적화 제안은 예시 화면입니다.
         </p>
       </div>
 
@@ -130,6 +108,8 @@ export default function MarketingDashboard({ sharedKeyword }: MarketingDashboard
         </div>
       </div>
 
+      {error && <p role="alert" style={{ color: "var(--red)", fontSize: 13, marginBottom: 20 }}>{error}</p>}
+
       {hasResult && (
         <>
           {/* Section tabs */}
@@ -144,6 +124,12 @@ export default function MarketingDashboard({ sharedKeyword }: MarketingDashboard
               </button>
             ))}
           </div>
+
+          {activeSection !== "campaign" && (
+            <DemoNotice>
+              광고 계정이 연결되어 있지 않아 예시 숫자로 보여주는 화면입니다. 내 제품의 실제 성과나 제안이 아닙니다.
+            </DemoNotice>
+          )}
 
           {/* === CAMPAIGN PLAN === */}
           {activeSection === "campaign" && campaignPlan && (

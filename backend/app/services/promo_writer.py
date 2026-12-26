@@ -5,7 +5,7 @@ import re
 
 from app.services.ai_text_gen import generate_json
 from app.services.image_generator import ImageContentSpec, generate_image_variants
-from app.services.thumbnail_generator import ThumbnailSpec, _detect_category, _translate_product_for_prompt
+from app.services.product_identity import describe_product
 from app.services.video_generator import VideoContentSpec, generate_video_variants
 
 RULES = """## 반드시 지킬 것
@@ -50,9 +50,13 @@ CLAIM = re.compile("|".join([
     r"(?:업계|국내|세계|한국|아시아) ?(?:최초|유일|최대|최고)|(?<!\d)1위",
     r"(?:의사|약사|전문가|전문의|피부과|연구진|연예인)[^\s.!?]{0,3} ?(?:추천|강력 추천|인정|개발)",
     r"항균|살균|무독성|친환경|치료 ?효과",
-    r"무료 ?배송|(?:평생|품질|무상) ?보증",
+    r"무료 ?배송|(?:평생|품질|무상) ?보증|무상 ?(?:AS|A/S|수리|교환)|당일 ?(?:출고|발송|배송)",
+    # Specs and materials: "방수 여부를 확인하세요" is buying advice.
+    r"(?:방수|방진|방염|내열|항온|저소음|무소음|저자극|초경량|내구성)(?!\s*(?:여부|유무|등급을 확인))",
+    r"스테인리스|스텐|알루미늄|티타늄|원목|천연 ?가죽|순면|실리콘|국내산|유기농|무첨가|무방부제",
+    r"베스트 ?셀러|최저가|한정 ?(?:수량|판매)|재구매율",
 ]), re.IGNORECASE)
-FOREIGN = re.compile(r"[A-Za-z][A-Za-z-]{4,}|[\u0400-\u04ff\u3040-\u30ff\u4e00-\u9fff]+")
+FOREIGN = re.compile(r"[A-Za-z-]*[\u00c0-\u024f][A-Za-z\u00c0-\u024f-]*|[A-Za-z][A-Za-z-]{3,}|[\u0400-\u04ff\u3040-\u30ff\u4e00-\u9fff]+")
 
 
 def _clean(text: str, allowed: str, fallback: str) -> str:
@@ -130,9 +134,8 @@ async def write_video(spec: VideoContentSpec, usps: list[str], price: int, title
     return {**variant, "caption": _caption(ai), "source": provider}
 
 
-def _fallback_image_prompts(spec: ImageContentSpec) -> dict[str, str]:
-    category = _detect_category(ThumbnailSpec(product_name=spec.product_name, keywords=spec.keywords))
-    product = _translate_product_for_prompt(spec.product_name, category)
+async def _fallback_image_prompts(spec: ImageContentSpec) -> dict[str, str]:
+    product = (await describe_product(spec.product_name))[0] or spec.product_name
     return {
         "hero": f"{product}, whole product clearly visible",
         "lifestyle": f"person using {product} in everyday life",
@@ -179,17 +182,19 @@ async def write_carousel(spec: ImageContentSpec, titles: list[str], index: int) 
         if with_images and any(not data["images"][r].strip() or re.search("[가-힣]", data["images"][r]) for r in IMAGE_ROLES):
             if not final:
                 raise ValueError("images must be written in English")
-            data["images"] = _fallback_image_prompts(spec)
+            data["images"] = None
 
     result = await generate_json(prompt, validate)
-    source, subjects = "template", _fallback_image_prompts(spec)
+    source, subjects = "template", None
     if result:
         ai, source = result
-        subjects = ai.get("images", subjects)
+        subjects = ai.get("images")
         for slide, written in zip(slides, ai["slides"]):
             slide.update(headline=written["headline"], body=written["body"])
         variant["caption"] = _caption(ai)
 
+    if with_images and not subjects:
+        subjects = await _fallback_image_prompts(spec)
     for slide in slides:
         slide["image_role"] = SLIDE_ROLE.get(slide["slide_type"], "detail")
         if "headline" not in slide:

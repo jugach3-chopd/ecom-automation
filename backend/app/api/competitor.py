@@ -20,9 +20,8 @@ async def analyze_competitor_url(data: dict):
         if not url.startswith("http"):
             url = "https://" + url
         product = await scrape_competitor(url)
-        # If scraping failed, try searching by URL path segments as keywords
         if not product.product_name:
-            product = await search_competitor(url.split("/")[-1].replace("-", " "))
+            raise HTTPException(400, "이 주소의 상품 정보를 가져오지 못했습니다. 쇼핑몰이 자동 접속을 막았을 수 있습니다. 제품명을 직접 입력해보세요.")
     else:
         # Input is a product name — search directly
         product = await search_competitor(url)
@@ -30,7 +29,7 @@ async def analyze_competitor_url(data: dict):
     if not product.product_name:
         raise HTTPException(400, "제품 정보를 가져올 수 없습니다. 제품명을 직접 입력해보세요.")
 
-    # Enrich with Naver Shopping API data for comparison
+    # Sample products until a real shopping search is connected
     competitors = await enrich_with_shopping_api(product.product_name)
 
     result = analyze_competitor(product)
@@ -38,6 +37,7 @@ async def analyze_competitor_url(data: dict):
         result["competitors"] = competitors[:5]
         avg_price = sum(c["price"] for c in competitors if c["price"]) / max(len([c for c in competitors if c["price"]]), 1)
         result["market"] = {
+            "is_demo": True,
             "avg_price": round(avg_price),
             "competitor_count": len(competitors),
             "price_range": {

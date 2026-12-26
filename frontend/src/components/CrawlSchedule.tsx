@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import DemoNotice from "@/components/DemoNotice";
 
 const SCHEDULES = [
   { id: "kr_ranking_6h", desc: "국내 카테고리 TOP100 랭킹", cron: "매 6시간", region: "한국", platform: "스마트스토어", ip: "국내 IP", status: "active", lastRun: "2시간 전", nextRun: "4시간 후", items: 1200, success: 98.5 },
@@ -61,9 +62,12 @@ export default function CrawlSchedule() {
         <div style={{ fontSize: 11, color: "var(--text-tertiary)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6 }}>Data Collection</div>
         <h2 style={{ fontSize: 20, marginBottom: 4, fontWeight: 700, letterSpacing: "-0.03em" }}>데이터 수집 스케줄</h2>
         <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 0 }}>
-          해외 사이트는 해당 국가의 레지덴셜 IP로 크롤링하여 현지 소비자와 동일한 데이터를 수집합니다.
+          해외 사이트를 해당 국가의 IP로 주기적으로 수집하는 계획을 보여줍니다.
         </p>
       </div>
+      <DemoNotice>
+        수집 계획을 보여주는 화면입니다. 아직 실제 수집은 실행되지 않으며, 수집량·성공률·로그·프록시 수는 모두 예시입니다.
+      </DemoNotice>
 
       {/* KPI summary */}
       <div className="grid grid-4" style={{ marginBottom: 20 }}>

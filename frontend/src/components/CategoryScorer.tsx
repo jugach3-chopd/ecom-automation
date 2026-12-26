@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import DemoNotice from "@/components/DemoNotice";
 
 interface MarketSummary {
   avg_price: number;
@@ -51,6 +52,7 @@ interface AnalyzeResult {
   keyword: string;
   platform: string;
   product_count: number;
+  is_demo: boolean;
   products: any[];
   market_summary: MarketSummary;
   scores: { demand: number; competition: number; margin: number; trend: number; total: number };
@@ -79,7 +81,7 @@ interface AnalyzeResult {
 }
 
 interface CategoryScorerProps {
-  onAnalyzed?: (data: { keyword: string; platform: string; avgPrice: number; medianPrice: number; minPrice: number; maxPrice: number; avgReview: number; estMarginPct: number; competitionLevel: string; totalScore: number }) => void;
+  onAnalyzed?: (data: { keyword: string; platform: string; avgPrice: number; medianPrice: number; minPrice: number; maxPrice: number; avgReview: number; estMarginPct: number; competitionLevel: string; totalScore: number; isDemo: boolean }) => void;
 }
 
 export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
@@ -93,6 +95,7 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
   const [compareKeywords, setCompareKeywords] = useState("");
   const [compareResults, setCompareResults] = useState<any>(null);
   const [compareLoading, setCompareLoading] = useState(false);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     fetch("/api/v1/market/history?limit=10")
@@ -104,6 +107,7 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
   const analyze = async () => {
     if (!keyword.trim()) return;
     setLoading(true);
+    setError("");
     setActiveSection("overview");
     try {
       const res = await fetch(
@@ -123,9 +127,14 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
           estMarginPct: data.market_summary?.est_margin_pct || 0,
           competitionLevel: data.competitor_analysis?.concentration?.level || "medium",
           totalScore: data.scores?.total || 0,
+          isDemo: !!data.is_demo,
         });
+      } else {
+        setError(data.error);
       }
-    } catch {}
+    } catch {
+      setError("분석하지 못했습니다. 서버가 켜져 있는지 확인하고 다시 시도하세요.");
+    }
     setLoading(false);
   };
 
@@ -146,17 +155,21 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
 
   const exportResult = (format: "csv" | "json") => {
     if (!result) return;
-    window.open(`/api/v1/market/export?keyword=${encodeURIComponent(result.keyword)}&platform=${result.platform}&format=${format}`, "_blank");
+    window.open(`/api/v1/market/export?keyword=${encodeURIComponent(result.keyword)}&platform=${result.platform}&region=${region}&format=${format}`, "_blank");
   };
 
   const runCompare = async () => {
     if (!compareKeywords.trim()) return;
     setCompareLoading(true);
+    setError("");
     try {
       const res = await fetch(`/api/v1/market/compare?keywords=${encodeURIComponent(compareKeywords)}&platform=${platform}&region=${region}`);
       const data = await res.json();
-      if (!data.error) setCompareResults(data);
-    } catch {}
+      if (data.error) setError(data.error);
+      else setCompareResults(data);
+    } catch {
+      setError("비교하지 못했습니다. 서버가 켜져 있는지 확인하고 다시 시도하세요.");
+    }
     setCompareLoading(false);
   };
 
@@ -193,6 +206,8 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
         </button>
       </div>
 
+      {error && <p role="alert" style={{ color: "var(--red)", fontSize: 13, marginBottom: 20 }}>{error}</p>}
+
       {/* Section navigation — always show when result exists or history tab selected */}
       {(result || activeSection === "history" || activeSection === "compare") && (
         <>
@@ -223,6 +238,12 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
               );
             })}
           </div>
+
+          {(activeSection === "compare" ? compareResults?.results.some((r: any) => r.is_demo) : activeSection !== "history" && result?.is_demo) && (
+            <DemoNotice>
+              쇼핑몰이 자동 접속을 막아 실제 상품을 가져오지 못했습니다. 아래 상품, 가격, 리뷰, 점수, 추천은 기능을 보여주는 예시이므로 사업 판단에 쓰지 마세요.
+            </DemoNotice>
+          )}
 
           {/* === OVERVIEW === */}
           {activeSection === "overview" && result && (
@@ -687,8 +708,8 @@ export default function CategoryScorer({ onAnalyzed }: CategoryScorerProps) {
                       <td style={{ textAlign: "right" }}>{(p.review_count || 0).toLocaleString()}</td>
                       <td>{p.seller_name || "-"}</td>
                       <td>
-                        <span className={`badge ${p.source === "live" ? "badge-green" : "badge-yellow"}`} style={{ fontSize: 10 }}>
-                          {p.source === "live" ? "실시간" : "데모"}
+                        <span className={`badge ${p.source === "demo" ? "badge-yellow" : "badge-green"}`} style={{ fontSize: 10 }}>
+                          {p.source === "demo" ? "예시" : "실시간"}
                         </span>
                       </td>
                     </tr>

@@ -20,6 +20,7 @@ export interface SharedMarketData {
   estMarginPct: number;
   competitionLevel: string;
   totalScore: number;
+  isDemo: boolean;
 }
 
 type TabKey = "home" | "analysis" | "sourcing" | "content" | "promo" | "marketing" | "schedule";
@@ -51,7 +52,7 @@ export default function Home() {
     if (t && tabConfig.some(tc => tc.key === t)) setTab(t);
     const kw = params.get("keyword");
     if (kw) {
-      setShared(prev => prev || { keyword: kw, platform: "smartstore", avgPrice: 0, medianPrice: 0, minPrice: 0, maxPrice: 0, avgReview: 0, estMarginPct: 0, competitionLevel: "", totalScore: 0 });
+      setShared(prev => prev || { keyword: kw, platform: "smartstore", avgPrice: 0, medianPrice: 0, minPrice: 0, maxPrice: 0, avgReview: 0, estMarginPct: 0, competitionLevel: "", totalScore: 0, isDemo: false });
     }
   }, []);
 
@@ -75,6 +76,8 @@ export default function Home() {
     setTimeout(() => setShareToast(false), 2000);
   };
 
+  const demoBadge = <span className="badge badge-yellow" style={{ fontSize: 10 }}>예시 데이터</span>;
+  const levelLabel = (level: string) => ({ low: "분산", medium: "보통", high: "과점" } as Record<string, string>)[level] || "—";
   const scoreColor = (s: number) => s >= 60 ? "var(--green)" : s >= 40 ? "var(--yellow)" : "var(--red)";
 
   return (
@@ -110,10 +113,14 @@ export default function Home() {
         <div style={{ display: "flex", gap: 16, margin: "20px 0 0", padding: "12px 20px", background: "var(--accent-soft)", border: "1px solid rgba(99,102,241,0.15)", borderRadius: 12, alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ color: "var(--accent)", fontSize: 12, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.06em" }}>Active</span>
           <span style={{ fontWeight: 700, fontSize: 15 }}>{shared.keyword}</span>
+          {/* A shared link carries only the keyword, so there is no price or score yet. */}
+          {shared.totalScore > 0 && <>
           <div style={{ width: 1, height: 16, background: "var(--border)" }} />
           <span style={{ color: "var(--text-secondary)", fontSize: 13 }}>평균가 {shared.avgPrice.toLocaleString()}원</span>
           <div style={{ width: 1, height: 16, background: "var(--border)" }} />
           <span style={{ color: scoreColor(shared.totalScore), fontSize: 13, fontWeight: 600 }}>{shared.totalScore}점</span>
+          </>}
+          {shared.isDemo && demoBadge}
         </div>
       )}
 
@@ -170,7 +177,7 @@ export default function Home() {
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
                 <div>
                   <div style={{ fontSize: 11, color: "var(--text-tertiary)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 4 }}>Current Analysis</div>
-                  <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: "-0.03em" }}>{shared.keyword}</div>
+                  <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: "-0.03em" }}>{shared.keyword} {shared.isDemo && demoBadge}</div>
                 </div>
                 <div style={{ background: scoreColor(shared.totalScore), color: "#fff", padding: "6px 16px", borderRadius: 100, fontSize: 14, fontWeight: 700 }}>
                   {shared.totalScore}/100
@@ -179,9 +186,9 @@ export default function Home() {
               <div className="grid grid-4">
                 {[
                   { label: "평균가", value: `${shared.avgPrice.toLocaleString()}원` },
-                  { label: "경쟁 강도", value: shared.competitionLevel },
+                  { label: "시장 집중도", value: levelLabel(shared.competitionLevel) },
                   { label: "예상 마진", value: `${shared.estMarginPct}%` },
-                  { label: "리뷰 평균", value: shared.avgReview ? `${shared.avgReview}점` : "—" },
+                  { label: "상품당 평균 리뷰 수", value: shared.avgReview ? `${shared.avgReview.toLocaleString()}개` : "—" },
                 ].map((item, i) => (
                   <div key={i} style={{ textAlign: "center", padding: "12px 0" }}>
                     <div style={{ fontSize: 11, color: "var(--text-tertiary)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 6 }}>{item.label}</div>
@@ -216,7 +223,7 @@ export default function Home() {
                     <th>키워드</th>
                     <th>점수</th>
                     <th>평균가</th>
-                    <th>경쟁</th>
+                    <th>시장 집중도</th>
                     <th>마진율</th>
                     <th>판정</th>
                   </tr>
@@ -224,10 +231,10 @@ export default function Home() {
                 <tbody>
                   {recentAnalyses.map((a, i) => (
                     <tr key={i} style={{ cursor: "pointer" }} onClick={() => { setShared(a); setTab("analysis"); }}>
-                      <td style={{ fontWeight: 600 }}>{a.keyword}</td>
+                      <td style={{ fontWeight: 600 }}>{a.keyword} {a.isDemo && demoBadge}</td>
                       <td><span style={{ color: scoreColor(a.totalScore), fontWeight: 700 }}>{a.totalScore}</span></td>
                       <td>{a.avgPrice.toLocaleString()}원</td>
-                      <td>{a.competitionLevel}</td>
+                      <td>{levelLabel(a.competitionLevel)}</td>
                       <td>{a.estMarginPct}%</td>
                       <td><span className={`badge ${a.totalScore >= 50 ? "badge-green" : a.totalScore >= 30 ? "badge-yellow" : "badge-red"}`}>{a.totalScore >= 50 ? "추천" : a.totalScore >= 30 ? "보통" : "비추"}</span></td>
                     </tr>
@@ -268,9 +275,10 @@ export default function Home() {
         </div>
       )}
 
-      {tab === "analysis" && <CategoryScorer onAnalyzed={onMarketAnalyzed} />}
+      {/* These two stay mounted, so switching tabs does not throw away a result or a running generation. */}
+      <div hidden={tab !== "analysis"}><CategoryScorer onAnalyzed={onMarketAnalyzed} /></div>
+      <div hidden={tab !== "content"}><ContentStudio sharedKeyword={shared?.keyword} /></div>
       {tab === "sourcing" && <MarginSimulator sharedData={shared} />}
-      {tab === "content" && <ContentStudio sharedKeyword={shared?.keyword} />}
       {tab === "promo" && <PromoStudio sharedKeyword={shared?.keyword} />}
       {tab === "marketing" && <MarketingDashboard sharedKeyword={shared?.keyword} />}
       {tab === "schedule" && <CrawlSchedule />}

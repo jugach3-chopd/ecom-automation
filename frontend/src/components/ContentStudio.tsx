@@ -1,6 +1,40 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import DemoNotice from "@/components/DemoNotice";
+
+async function post(path: string, body: unknown) {
+  const res = await fetch(`/api/v1/content${path}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+/** "소재: 스테인리스" lines to { 소재: "스테인리스" }. Lines without a colon are skipped. */
+function parseSpecs(text: string): Record<string, string> {
+  return Object.fromEntries(text.split("\n").flatMap((line) => {
+    const [, key, value] = line.match(/^\s*([^:：]+?)\s*[:：]\s*(.+?)\s*$/) || [];
+    return key && value ? [[key, value]] : [];
+  }));
+}
+
+/** Swap server image paths for data URLs, so a downloaded page still shows them. */
+async function inlineImages(html: string): Promise<string> {
+  const paths = [...new Set([...html.matchAll(/src="(\/[^"]+)"/g)].map((m) => m[1]))];
+  for (const path of paths) {
+    const res = await fetch(path);
+    if (!res.ok) continue;
+    const blob = await res.blob();
+    const data = await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.readAsDataURL(blob);
+    });
+    html = html.replaceAll(`src="${path}"`, `src="${data}"`);
+  }
+  return html;
+}
 
 interface ContentStudioProps {
   sharedKeyword?: string;
@@ -10,14 +44,22 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   const [product, setProduct] = useState("");
 
   useEffect(() => {
-    if (sharedKeyword && !product) setProduct(sharedKeyword);
+    if (sharedKeyword) setProduct(sharedKeyword);
   }, [sharedKeyword]);
-  const [category, setCategory] = useState("electronics");
+  const [category, setCategory] = useState("auto");
+  const [usps, setUsps] = useState("");
+  const [price, setPrice] = useState("");
+  const [originalPrice, setOriginalPrice] = useState("");
+  const [specs, setSpecs] = useState("");
+  const [error, setError] = useState("");
+  const [missingSections, setMissingSections] = useState<string[]>([]);
+  // Which history entry is on screen; results that arrive later for another one must not replace it.
+  const shownRef = useRef(0);
+  const [shownName, setShownName] = useState("");
   const [platform, setPlatform] = useState("smartstore");
   const [loading, setLoading] = useState(false);
   const [activeSection, setActiveSection] = useState("thumbnail");
 
-  const [analysisResult, setAnalysisResult] = useState<any>(null);
   const [thumbnailVariants, setThumbnailVariants] = useState<any[]>([]);
   const [detailHtml, setDetailHtml] = useState("");
   const [detailSections, setDetailSections] = useState<string[]>([]);
@@ -47,14 +89,15 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     setTimeout(() => setCopiedField(""), 1500);
   };
 
-  const downloadDetailHtml = () => {
+  const downloadDetailHtml = async () => {
     if (!detailHtml) return;
-    const fullHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${product} - 상세페이지</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;}</style></head><body>${detailHtml}</body></html>`;
+    const body = await inlineImages(detailHtml);
+    const fullHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${shownName} - 상세페이지</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;}</style></head><body>${body}</body></html>`;
     const blob = new Blob([fullHtml], { type: "text/html" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${product.replace(/\s+/g, "_")}_상세페이지.html`;
+    a.download = `${shownName.replace(/\s+/g, "_")}_상세페이지.html`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -68,37 +111,28 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
       const url = canvas.toDataURL("image/png");
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${product.replace(/\s+/g, "_")}_썸네일_${String.fromCharCode(65 + variantIdx)}.png`;
+      a.download = `${shownName.replace(/\s+/g, "_")}_썸네일_${String.fromCharCode(65 + variantIdx)}.png`;
       a.click();
     } catch {
       alert("html2canvas 라이브러리가 필요합니다. npm install html2canvas 후 다시 시도하세요.");
     }
   };
 
-  const saveToHistory = () => {
-    if (!product.trim() || !hasResult) return;
-    const entry = {
-      id: Date.now(),
-      product,
-      category,
-      platform,
-      createdAt: new Date().toISOString(),
-      thumbnailVariants,
-      detailHtml,
-      detailSections,
-      copyResult,
-    };
-    setSavedHistory((prev) => [entry, ...prev].slice(0, 20));
-  };
-
-  const loadFromHistory = (entry: any) => {
-    setProduct(entry.product);
-    setCategory(entry.category);
-    setPlatform(entry.platform);
+  const show = (entry: any) => {
+    setShownName(entry.product);
     setThumbnailVariants(entry.thumbnailVariants || []);
     setDetailHtml(entry.detailHtml || "");
     setDetailSections(entry.detailSections || []);
+    setMissingSections(entry.missingSections || []);
     setCopyResult(entry.copyResult || null);
+  };
+
+  const loadFromHistory = (entry: any) => {
+    shownRef.current = entry.id;
+    setProduct(entry.product);
+    setCategory(entry.category);
+    setPlatform(entry.platform);
+    show(entry);
     setActiveSection("thumbnail");
   };
 
@@ -110,9 +144,11 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     Array.from(files).slice(0, 5).forEach((f) => formData.append("files", f));
     try {
       const res = await fetch("/api/v1/uploads/product-images", { method: "POST", body: formData });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      if (data.images) setUploadedImages((prev) => [...prev, ...data.images].slice(0, 5));
-    } catch (err) { console.error("Upload failed:", err); }
+      if (data.images?.length) setUploadedImages((prev) => [...prev, ...data.images].slice(0, 5));
+      else alert("올릴 수 있는 이미지가 없습니다. JPG, PNG, WebP 파일(10MB 이하)인지 확인하세요.");
+    } catch { alert("이미지를 올리지 못했습니다. 다시 시도하세요."); }
     setUploading(false);
     e.target.value = "";
   };
@@ -142,108 +178,74 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
       if (data.product?.product_name && !product.trim()) {
         setProduct(data.product.product_name);
       }
-      if (data.product?.category) {
-        setCategory(data.product.category);
-      }
     } catch { alert("경쟁사 분석 중 오류가 발생했습니다."); }
     setCompetitorLoading(false);
   };
 
   const generateAll = async (overrideProduct?: string) => {
-    const productName = overrideProduct || product;
-    if (!productName.trim()) return;
+    const productName = (overrideProduct || product).trim();
+    if (!productName || loading) return;
     setLoading(true);
-    const keywords = productName.split(" ");
-    const weaknesses = competitorData?.analysis?.weaknesses || [];
-    const competitorInfo = competitorData ? {
-      competitor_name: competitorData.product?.product_name || "",
-      competitor_price: competitorData.product?.price || 0,
-      competitor_score: competitorData.analysis?.score || 0,
-      weaknesses,
-      strengths: competitorData.analysis?.strengths || [],
-    } : null;
+    setError("");
 
-    const [analysisRes, thumbRes, detailRes, copyRes] = await Promise.allSettled([
-      fetch("/api/v1/content/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ category_type: category, thumbnails: [], detail_pages: [], copies: [] }),
-      }).then((r) => r.json()),
-      fetch("/api/v1/content/thumbnail/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ product_name: productName, keywords, style: "clean_white", platform, competitor: competitorInfo }),
-      }).then((r) => r.json()),
-      fetch("/api/v1/content/detail-page/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          product_name: productName,
-          category_type: category,
-          brand: "",
-          price: 29900,
-          original_price: 39900,
-          keywords,
-          specs: {},
-          usps: weaknesses.map((w: string) => w.replace(/^[X✗]\s*/, "").replace(/\s*—.*$/, "")),
-          reviews: [],
-          images: uploadedImages.map((img) => img.url),
-          competitor: competitorInfo,
-        }),
-      }).then((r) => r.json()),
-      fetch("/api/v1/content/copy/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ product_name: productName, keywords, platform, tone: "professional", category, competitor: competitorInfo }),
-      }).then((r) => r.json()),
-    ]);
-
-    if (analysisRes.status === "fulfilled") setAnalysisResult(analysisRes.value);
-    if (thumbRes.status === "fulfilled") {
-      const variants = thumbRes.value.variants || [];
-      setThumbnailVariants(variants);
-      // Async: generate AI images one by one in background
-      variants.forEach((v: any, i: number) => {
-        fetch("/api/v1/content/image/generate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            prompt: v.prompt, negative_prompt: v.negative_prompt,
-            width: v.dimensions?.[0] || 800, height: v.dimensions?.[1] || 800,
-            category, product_name: productName, variant: i,
-          }),
-        }).then(r => r.json()).then(img => {
-          setThumbnailVariants(prev => prev.map((pv: any, pi: number) =>
-            pi === i ? { ...pv, generated_image: img } : pv
-          ));
-        }).catch(() => {});
-      });
-    }
-    if (detailRes.status === "fulfilled") {
-      setDetailHtml(detailRes.value.html || "");
-      setDetailSections(detailRes.value.sections || []);
-    }
-    if (copyRes.status === "fulfilled") {
-      const cv = copyRes.value;
-      if (cv.copy && cv.copy.source === undefined && cv.source) {
-        cv.copy.source = cv.source;
-      }
-      setCopyResult(cv);
-    }
-    setActiveSection("thumbnail");
-    setLoading(false);
-    setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 200);
-
-    // Auto-save to history
-    const entry = {
-      id: Date.now(), product: product.trim(), category, platform,
-      createdAt: new Date().toISOString(),
-      thumbnailVariants: thumbRes.status === "fulfilled" ? (thumbRes.value.variants || []) : [],
-      detailHtml: detailRes.status === "fulfilled" ? (detailRes.value.html || "") : "",
-      detailSections: detailRes.status === "fulfilled" ? (detailRes.value.sections || []) : [],
-      copyResult: copyRes.status === "fulfilled" ? copyRes.value : null,
+    let entry: any = { id: Date.now(), product: productName, category, platform, createdAt: new Date().toISOString() };
+    shownRef.current = entry.id;
+    show(entry);
+    const update = (changes: any) => {
+      entry = { ...entry, ...changes };
+      if (shownRef.current === entry.id) show(entry);
+      setSavedHistory((prev) => prev.map((h) => (h.id === entry.id ? entry : h)));
     };
-    setSavedHistory((prev) => [entry, ...prev].slice(0, 20));
+
+    const info = {
+      product_name: productName,
+      platform,
+      category_type: category === "auto" ? "" : category,
+      usps: usps.split(",").map((u) => u.trim()).filter(Boolean),
+      specs: parseSpecs(specs),
+      price: +price || 0,
+      original_price: +originalPrice || 0,
+    };
+    const makeDetail = (copy: any, images: string[]) =>
+      post("/detail-page/generate", { ...info, category_type: copy.category, copy_data: copy.copy.page, images })
+        .then((d) => update({ detailHtml: d.html, detailSections: d.sections, missingSections: d.missing }));
+
+    try {
+      const isDemo = competitorData?.product?.is_demo;
+      const copy = await post("/copy/generate", { ...info, improve: isDemo ? [] : competitorData?.analysis?.weaknesses || [] });
+      setSavedHistory((prev) => [entry, ...prev].slice(0, 20));
+      update({ copyResult: copy });
+      const photos = uploadedImages.map((img) => img.url);
+      const [thumbs] = await Promise.all([
+        post("/thumbnail/generate", { ...info, texts: copy.copy.thumbnail_texts }),
+        makeDetail(copy, photos),
+      ]);
+      update({ thumbnailVariants: thumbs.variants.map((v: any) => ({ ...v, photo: photos[0] })) });
+      setActiveSection("thumbnail");
+      setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 200);
+
+      // The seller's own photo is always better than an AI picture, so AI fills in only without one.
+      if (!photos.length) {
+        let hasHero = false;
+        thumbs.variants.forEach(async (v: any, i: number) => {
+          let image: any = { failed: true };
+          try {
+            if (v.prompt) {
+              const made = await post("/image/generate", { prompt: v.prompt, width: v.dimensions[0], height: v.dimensions[1], product_name: productName });
+              if (made.url) image = { url: made.url };
+            }
+          } catch { /* shown as failed */ }
+          update({ thumbnailVariants: entry.thumbnailVariants.map((pv: any, pi: number) => (pi === i ? { ...pv, generated_image: image } : pv)) });
+          if (image.url && !hasHero) {
+            hasHero = true;
+            makeDetail(copy, [image.url]).catch(() => {});
+          }
+        });
+      }
+    } catch {
+      setError("콘텐츠를 만들지 못했습니다. 서버가 켜져 있는지 확인하고 다시 시도하세요.");
+    }
+    setLoading(false);
   };
 
   const hasResult = thumbnailVariants.length > 0 || detailHtml || copyResult;
@@ -256,7 +258,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   ];
 
   const sectionLabels: Record<string, string> = {
-    hero: "히어로 이미지", usp_3: "핵심 USP", spec: "상세 스펙", scenario: "사용 시나리오",
+    hero: "히어로 이미지", usp_3: "핵심 USP", spec: "상품 정보", scenario: "사용 시나리오",
     comparison: "경쟁 비교", review_highlight: "리뷰", certification: "인증", bundle: "구성품",
     qa: "Q&A", cta: "구매 유도",
   };
@@ -275,7 +277,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
         <div style={{ fontSize: 11, color: "var(--text-tertiary)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6 }}>Product Content</div>
         <h2 style={{ fontSize: 20, marginBottom: 4, fontWeight: 700, letterSpacing: "-0.03em" }}>제품 콘텐츠 생성</h2>
         <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 0 }}>
-          제품명을 입력하면 썸네일 A/B/C, 판매 카피, 상세페이지, SEO 태그를 한꺼번에 생성합니다.
+          제품명을 입력하면 썸네일 A/B/C, 판매 카피, 상세페이지, SEO 태그를 만듭니다. 장점과 상품 정보를 넣을수록 구체적으로 나옵니다.
         </p>
       </div>
 
@@ -295,11 +297,13 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
             <span style={{ color: "var(--text-secondary)" }}>카테고리</span>
             <select value={category} onChange={(e) => setCategory(e.target.value)} style={{ padding: "10px 14px" }}>
+              <option value="auto">자동 선택</option>
               <option value="electronics">전자제품</option>
               <option value="fashion">패션</option>
               <option value="food">식품</option>
               <option value="beauty">뷰티</option>
               <option value="home">홈/리빙</option>
+              <option value="general">기타</option>
             </select>
           </label>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
@@ -314,6 +318,31 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
             {loading ? "생성 중..." : "콘텐츠 생성"}
           </button>
         </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 8, marginTop: 12, fontSize: 13 }}>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <span style={{ color: "var(--text-secondary)" }}>제품 장점 (쉼표로 구분, 선택)</span>
+            <input value={usps} onChange={(e) => setUsps(e.target.value)} placeholder="예: 가벼운 무게, 넓은 입구" style={{ padding: "10px 14px" }} />
+          </label>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <span style={{ color: "var(--text-secondary)" }}>판매가 (선택)</span>
+            <input type="number" min={0} value={price} onChange={(e) => setPrice(e.target.value)} placeholder="예: 19900" style={{ padding: "10px 14px" }} />
+          </label>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <span style={{ color: "var(--text-secondary)" }}>할인 전 가격 (선택)</span>
+            <input type="number" min={0} value={originalPrice} onChange={(e) => setOriginalPrice(e.target.value)} placeholder="예: 29900" style={{ padding: "10px 14px" }} />
+          </label>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, gridColumn: "1 / -1" }}>
+            <span style={{ color: "var(--text-secondary)" }}>상품 정보 (한 줄에 하나씩 &quot;항목: 내용&quot;, 선택)</span>
+            <textarea value={specs} onChange={(e) => setSpecs(e.target.value)} rows={3} placeholder={"예: 소재: 스테인리스\n용량: 500ml"}
+              style={{ padding: "10px 14px", font: "inherit", resize: "vertical", background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: 10, color: "var(--text)" }} />
+          </label>
+        </div>
+        {loading && (
+          <p role="status" style={{ marginTop: 12, fontSize: 13, color: "var(--text-secondary)" }}>
+            AI가 문구를 쓰고 있습니다. 무료 AI라 1~3분 걸릴 수 있고, 다른 탭을 봐도 계속 만들어집니다.
+          </p>
+        )}
+        {error && <p role="alert" style={{ marginTop: 12, fontSize: 13, color: "var(--red)" }}>{error}</p>}
         {/* Image upload area */}
         <div style={{ marginTop: 12, padding: "12px 0", borderTop: "1px solid var(--border)" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 8 }}>
@@ -374,6 +403,11 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
 
           {competitorData && (
             <div style={{ marginTop: 12, padding: 16, background: "var(--surface)", borderRadius: 12, border: "1px solid var(--border)" }}>
+              {competitorData.product.is_demo ? (
+                <DemoNotice>제품명으로는 아직 실제 검색을 하지 않습니다. 아래 제품, 가격, 점수는 모두 예시입니다. 실제 분석은 상품 주소를 입력하세요.</DemoNotice>
+              ) : competitorData.market?.is_demo && (
+                <DemoNotice>이 상품의 정보는 주소에서 가져온 실제 값입니다. 아래 &quot;시장 비교&quot;와 &quot;경쟁 제품 TOP 5&quot;는 예시입니다.</DemoNotice>
+              )}
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
                 <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0 }}>경쟁사 제품 분석</h3>
                 <div style={{
@@ -479,13 +513,9 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
               <div style={{ marginTop: 16, display: "flex", gap: 12, alignItems: "center" }}>
                 <button
                   onClick={() => {
-                    const name = competitorData?.product?.product_name || product;
-                    if (competitorData?.product?.product_name) {
-                      setProduct(competitorData.product.product_name);
-                    }
-                    if (competitorData?.product?.category) {
-                      setCategory(competitorData.product.category);
-                    }
+                    // Keep the seller's own product name; the competitor's only fills an empty box.
+                    const name = product.trim() || competitorData.product.product_name;
+                    setProduct(name);
                     generateAll(name);
                   }}
                   disabled={loading}
@@ -525,13 +555,17 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
           </div>
 
           {/* Source indicator */}
-          {copyResult?.copy?.source && (
+          {copyResult?.copy && (
             <div style={{ marginBottom: 16, display: "flex", alignItems: "center", gap: 8 }}>
-              <span className={`badge ${copyResult.copy.source === "ai" ? "badge-green" : "badge-yellow"}`} style={{ fontSize: 10 }}>
-                {copyResult.copy.source === "ai" ? "AI 생성" : "스마트 템플릿"}
+              <span className={`badge ${copyResult.copy.source === "template" ? "badge-yellow" : "badge-green"}`} style={{ fontSize: 10 }}>
+                {copyResult.copy.source === "template" ? "기본 문구" : "AI 작성"}
               </span>
-              <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-                {copyResult.copy.source === "ai" ? "Claude AI가 제품에 최적화된 카피를 생성했습니다" : "카테고리별 경쟁사 분석 기반 고품질 템플릿이 적용되었습니다"}
+              <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                {copyResult.copy.source === "template"
+                  ? "AI가 답하지 않아 입력한 내용만으로 만들었습니다. 잠시 뒤 다시 생성해 보세요."
+                  : !copyResult.has_facts
+                  ? "제품 장점과 상품 정보가 비어 있어 AI가 일반적인 특징으로 썼습니다. 실제와 다른 내용이 있는지 꼭 확인하고, 장점을 입력해 다시 만드는 것을 권합니다."
+                  : "AI가 쓴 문구와 이미지는 실제 제품과 다를 수 있습니다. 게시하기 전에 사실인지 확인하세요."}
               </span>
             </div>
           )}
@@ -539,33 +573,6 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
           {/* === THUMBNAIL === */}
           {activeSection === "thumbnail" && thumbnailVariants.length > 0 && (
             <>
-              {/* Pattern analysis summary */}
-              {analysisResult && (
-                <div className="card" style={{ marginBottom: 20 }}>
-                  <h2>시장 콘텐츠 패턴 분석</h2>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 16, fontSize: 13 }}>
-                    <div>
-                      <div style={{ color: "var(--text-secondary)", marginBottom: 4 }}>추천 템플릿</div>
-                      <strong>{analysisResult.recommended_template?.replace(/_/g, " ")}</strong>
-                    </div>
-                    <div>
-                      <div style={{ color: "var(--text-secondary)", marginBottom: 4 }}>배지 사용</div>
-                      <span className={`badge ${analysisResult.thumbnail_pattern?.has_badge ? "badge-green" : "badge-yellow"}`}>
-                        {analysisResult.thumbnail_pattern?.has_badge ? "권장" : "선택"}
-                      </span>
-                    </div>
-                    <div>
-                      <div style={{ color: "var(--text-secondary)", marginBottom: 4 }}>상세페이지 섹션</div>
-                      <strong>{analysisResult.detail_page_pattern?.total_sections || 0}개 권장</strong>
-                    </div>
-                    <div>
-                      <div style={{ color: "var(--text-secondary)", marginBottom: 4 }}>카피 톤</div>
-                      <strong>{analysisResult.copy_pattern?.emotion_type || "전문적"}</strong>
-                    </div>
-                  </div>
-                </div>
-              )}
-
               {/* Thumbnail A/B/C cards */}
               <div className="grid grid-3">
                 {thumbnailVariants.map((v: any) => (
@@ -573,9 +580,8 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
                       <h2 style={{ margin: 0 }}>
                         변형 {v.variant}
-                        <span className="badge badge-green" style={{ marginLeft: 8 }}>{v.text_overlay?.elements?.[1]?.text || ""}</span>
                       </h2>
-                      <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>{v.style?.replace(/_/g, " ")}</span>
+                      <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>{v.concept}</span>
                     </div>
                     {/* Professional thumbnail mockup */}
                     <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
@@ -585,105 +591,36 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                       }}>PNG 다운로드</button>
                     </div>
                     {(() => {
-                      const palettes: Record<string, { bg: string; accent: string; text: string; sub: string }> = {
-                        clean_white: { bg: "#FFFFFF", accent: "#FF6B35", text: "#1A1A1A", sub: "#666" },
-                        lifestyle: { bg: "linear-gradient(160deg, #FDF6EC 0%, #F5EDE0 100%)", accent: "#C8956C", text: "#3D2B1F", sub: "#8B7355" },
-                        gradient: { bg: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)", accent: "#FFD700", text: "#fff", sub: "rgba(255,255,255,0.7)" },
-                        comparison: { bg: "linear-gradient(135deg, #0f0c29 0%, #302b63 100%)", accent: "#00d4ff", text: "#fff", sub: "rgba(255,255,255,0.6)" },
-                        infographic: { bg: "#F8FAFC", accent: "#3B82F6", text: "#1E293B", sub: "#64748B" },
-                      };
-                      const catIcons: Record<string, string> = {
-                        electronics: "🎧", fashion: "👗", food: "🥗", beauty: "✨", home: "🏠",
-                      };
-                      const p = palettes[v.style] || palettes.clean_white;
-                      const badgeEl = v.text_overlay?.elements?.[1];
-                      const mainText = v.text_overlay?.elements?.[0]?.text || product;
-                      const isLight = ["clean_white", "infographic"].includes(v.style);
-                      const catIcon = catIcons[category] || catIcons.electronics;
-                      const shortName = product.length > 15 ? product.substring(0, 15) : product;
+                      const image = v.photo || v.generated_image?.url;
                       return (
+                        // html2canvas ignores object-fit, so the picture is a background.
                         <div id={`thumb-${thumbnailVariants.indexOf(v)}`} style={{
-                          background: p.bg, borderRadius: 12, aspectRatio: "1/1", display: "flex", flexDirection: "column",
-                          alignItems: "center", justifyContent: "center", marginBottom: 12, position: "relative", overflow: "hidden",
-                          border: isLight ? "1px solid #E5E7EB" : "none",
-                          boxShadow: "0 2px 12px rgba(0,0,0,0.08)",
+                          position: "relative", aspectRatio: "1/1", borderRadius: 12, overflow: "hidden",
+                          background: image ? `#fff url("${image}") center / cover no-repeat` : v.color,
                         }}>
-                          {/* Badge */}
-                          {badgeEl && (
+                          {v.badge && (
                             <div style={{
-                              position: "absolute", top: 16, left: 16, background: badgeEl.bg_color || "#FF6B35",
-                              color: "#fff", padding: "6px 16px", borderRadius: 6, fontSize: 13, fontWeight: 800, letterSpacing: "0.05em",
-                              boxShadow: "0 2px 8px rgba(0,0,0,0.15)",
-                            }}>
-                              {badgeEl.text}
+                              position: "absolute", top: 16, left: 16, background: "#D92D20", color: "#fff",
+                              padding: "6px 14px", borderRadius: 6, fontSize: 14, fontWeight: 800,
+                            }}>{v.badge}</div>
+                          )}
+                          {!image && (
+                            <div style={{ position: "absolute", inset: "0 20px 90px", display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", color: "#fff", fontSize: 13, lineHeight: 1.6 }}>
+                              {v.generated_image?.failed ? "이미지를 만들지 못했습니다. 제품 사진을 올리면 그 사진으로 만듭니다." : "AI 이미지를 만드는 중입니다 (장당 약 1분)"}
                             </div>
                           )}
-                          {/* Product visual area */}
-                          {uploadedImages.length > 0 ? (
-                            <img src={uploadedImages[0].url} alt={product} style={{
-                              width: 140, height: 140, objectFit: "contain", marginBottom: 16,
-                              filter: "drop-shadow(0 4px 12px rgba(0,0,0,0.15))",
-                            }} />
-                          ) : v.generated_image?.url ? (
-                            <img src={v.generated_image.url} alt={product} style={{
-                              width: 180, height: 180, objectFit: "cover", borderRadius: 12, marginBottom: 12,
-                              filter: "drop-shadow(0 4px 12px rgba(0,0,0,0.15))",
-                            }} />
-                          ) : v.generated_image?.svg ? (
-                            <div style={{ width: 140, height: 140, marginBottom: 8 }}
-                              dangerouslySetInnerHTML={{ __html: v.generated_image.svg }} />
-                          ) : v.product_svg ? (
-                            <div style={{ width: 140, height: 140, marginBottom: 8 }}
-                              dangerouslySetInnerHTML={{ __html: v.product_svg }} />
-                          ) : (
+                          {v.text && (
                             <div style={{
-                              fontSize: 56, marginBottom: 12, filter: "drop-shadow(0 4px 8px rgba(0,0,0,0.1))",
+                              position: "absolute", left: 0, right: 0, bottom: 0, padding: "56px 20px 20px", color: "#fff",
+                              background: "linear-gradient(transparent, rgba(0,0,0,0.72))",
                             }}>
-                              {catIcon}
+                              <div style={{ fontSize: 24, fontWeight: 900, lineHeight: 1.25, wordBreak: "keep-all" }}>{v.text}</div>
+                              {v.text !== shownName && <div style={{ fontSize: 13, marginTop: 6 }}>{shownName}</div>}
                             </div>
                           )}
-                          {/* Main copy text */}
-                          <div style={{
-                            fontSize: 24, fontWeight: 900, color: p.text, textAlign: "center",
-                            padding: "0 20px", lineHeight: 1.25, letterSpacing: "-0.03em",
-                          }}>
-                            {mainText}
-                          </div>
-                          {/* Sub text - product name */}
-                          <div style={{
-                            fontSize: 13, color: p.sub, marginTop: 10, letterSpacing: "0.02em",
-                            fontWeight: 500, padding: "0 20px", textAlign: "center",
-                          }}>
-                            {shortName}
-                          </div>
-                          {/* Price-like accent text */}
-                          <div style={{
-                            fontSize: 11, color: badgeEl?.bg_color || p.accent, marginTop: 6,
-                            fontWeight: 700, letterSpacing: "0.05em",
-                          }}>
-                            {v.style === "clean_white" ? "PREMIUM QUALITY" : v.style === "lifestyle" ? "DAILY ESSENTIAL" : v.style === "gradient" ? "LIMITED EDITION" : "TOP SELLER"}
-                          </div>
-                          {/* Bottom accent bar */}
-                          <div style={{
-                            position: "absolute", bottom: 0, left: 0, right: 0, height: 4,
-                            background: badgeEl?.bg_color || p.accent,
-                          }} />
                         </div>
                       );
                     })()}
-                    {/* Concept & color palette */}
-                    <div style={{ fontSize: 12 }}>
-                      <div style={{ marginBottom: 6 }}>
-                        <span style={{ color: "var(--text-secondary)" }}>컨셉: </span>
-                        <strong>{v.concept}</strong>
-                      </div>
-                      <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
-                        <span style={{ color: "var(--text-secondary)" }}>컬러: </span>
-                        {(v.text_overlay?.elements?.[0]?.stroke_color ? [v.text_overlay.elements[0].stroke_color, v.text_overlay.elements[0].color, v.text_overlay.elements[1]?.bg_color] : ["#fff", "#333", "#FF6B35"]).filter(Boolean).map((c: string, i: number) => (
-                          <div key={i} style={{ width: 16, height: 16, borderRadius: 3, background: c, border: "1px solid var(--border)" }} />
-                        ))}
-                      </div>
-                    </div>
                   </div>
                 ))}
               </div>
@@ -815,9 +752,12 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                     </div>
                   ))}
                 </div>
-                <div style={{ marginTop: 12, fontSize: 11, color: "var(--text-secondary)" }}>
-                  카테고리({category})에 최적화된 섹션 구성입니다.
-                </div>
+                {missingSections.length > 0 && (
+                  <div style={{ marginTop: 12, fontSize: 12, lineHeight: 1.6, color: "var(--text-secondary)" }}>
+                    넣지 않은 섹션: {missingSections.map((s) => sectionLabels[s] || s).join(", ")}.
+                    지어내면 허위 광고가 되므로 비워 두었습니다. 상품 정보는 위 입력칸에 쓰면 추가되고, 나머지는 실제 자료로 직접 넣으세요.
+                  </div>
+                )}
               </div>
               {/* Preview */}
               <div className="card">
@@ -882,7 +822,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                 {/* Keyword density */}
                 <h2>키워드 포함 현황</h2>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  {product.split(" ").filter(Boolean).map((kw, i) => {
+                  {shownName.split(" ").filter(Boolean).map((kw, i) => {
                     const title = copyResult.copy.title || "";
                     const desc = copyResult.copy.description || "";
                     const inTitle = title.includes(kw);
@@ -922,7 +862,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                 <div style={{ flex: 1 }}>
                   <div style={{ fontSize: 14, fontWeight: 600 }}>{entry.product}</div>
                   <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 2 }}>
-                    {({ electronics: "전자제품", fashion: "패션", food: "식품", beauty: "뷰티", home: "홈/리빙" } as Record<string,string>)[entry.category] || entry.category}
+                    {({ electronics: "전자제품", fashion: "패션", food: "식품", beauty: "뷰티", home: "홈/리빙", general: "기타", auto: "자동 선택" } as Record<string,string>)[entry.category] || entry.category}
                     {" · "}
                     {new Date(entry.createdAt).toLocaleString("ko-KR", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
                   </div>

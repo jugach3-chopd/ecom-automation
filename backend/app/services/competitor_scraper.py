@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from bs4 import BeautifulSoup
 from urllib.parse import urlparse
 
+from app.services.product_identity import detect_category
+
 
 @dataclass
 class CompetitorProduct:
@@ -28,6 +30,7 @@ class CompetitorProduct:
     description_length: int = 0
     strengths: list[str] = field(default_factory=list)
     weaknesses: list[str] = field(default_factory=list)
+    is_demo: bool = False
 
 
 def _detect_platform(url: str) -> str:
@@ -45,31 +48,6 @@ def _detect_platform(url: str) -> str:
     if "auction" in host:
         return "auction"
     return "other"
-
-
-def _detect_category(name: str) -> str:
-    name_lower = name.lower()
-    cats = {
-        "electronics": ["이어폰", "이어버드", "충전", "블루투스", "스피커", "케이블", "키보드",
-                        "마우스", "모니터", "태블릿", "노트북", "폰", "워치", "카메라", "배터리",
-                        "어댑터", "USB", "HDMI", "보조배터리", "필름", "액정"],
-        "fashion": ["니트", "가디건", "자켓", "코트", "원피스", "바지", "청바지", "셔츠",
-                    "티셔츠", "후드", "맨투맨", "패딩", "조끼", "스커트", "레깅스", "운동화",
-                    "구두", "부츠", "슬리퍼", "샌들", "백", "가방", "지갑", "벨트", "모자"],
-        "food": ["토마토", "주스", "과일", "채소", "견과", "꿀", "유기농", "김치", "라면",
-                 "소스", "차", "커피", "간식", "과자", "초콜릿", "떡", "고기", "소고기",
-                 "돼지", "닭", "생선", "해산물", "쌀", "잡곡", "건강식"],
-        "beauty": ["세럼", "앰플", "크림", "로션", "토너", "클렌징", "선크림", "마스크팩",
-                   "쿠션", "파운데이션", "립스틱", "아이섀도", "샴푸", "컨디셔너", "바디워시",
-                   "향수", "에센스", "필링", "피부", "화장"],
-        "home": ["선반", "수납", "정리", "커튼", "쿠션", "이불", "베개", "매트", "러그",
-                 "조명", "램프", "화분", "접시", "컵", "주전자", "프라이팬", "냄비",
-                 "수건", "디퓨저", "캔들", "행거", "세탁"],
-    }
-    for cat, keywords in cats.items():
-        if any(kw in name_lower for kw in keywords):
-            return cat
-    return "electronics"
 
 
 def _extract_price(text: str) -> int:
@@ -179,7 +157,7 @@ async def scrape_naver(url: str) -> CompetitorProduct:
     if meta_kw and meta_kw.get("content"):
         product.tags = [t.strip() for t in meta_kw["content"].split(",") if t.strip()][:10]
 
-    product.category = _detect_category(product.product_name)
+    product.category = detect_category(product.product_name)
     product.has_video = bool(soup.find("video") or "youtube" in html.lower() or "vimeo" in html.lower())
 
     return product
@@ -256,7 +234,7 @@ async def scrape_coupang(url: str) -> CompetitorProduct:
         if m:
             product.review_count = int(m.group(1))
 
-    product.category = _detect_category(product.product_name)
+    product.category = detect_category(product.product_name)
     product.title_length = len(product.product_name)
     product.has_video = bool(soup.find("video") or "youtube" in html.lower())
 
@@ -303,7 +281,7 @@ async def scrape_generic(url: str) -> CompetitorProduct:
             product.price = p
             break
 
-    product.category = _detect_category(product.product_name)
+    product.category = detect_category(product.product_name)
     product.title_length = len(product.product_name)
 
     return product
@@ -328,10 +306,10 @@ async def scrape_competitor(url: str) -> CompetitorProduct:
 
 
 async def search_competitor(query: str) -> CompetitorProduct:
-    """Search for a competitor product by name using Naver Shopping API."""
+    """Sample competitor for a product name. No real search is connected yet, so it is marked as demo."""
     results = await enrich_with_shopping_api(query)
     if not results:
-        return CompetitorProduct(product_name=query, category=_detect_category(query))
+        return CompetitorProduct(product_name=query, category=detect_category(query))
 
     top = results[0]
     product = CompetitorProduct(
@@ -340,9 +318,10 @@ async def search_competitor(query: str) -> CompetitorProduct:
         price=top.get("price", 0),
         images=[top["image"]] if top.get("image") else [],
         image_count=1 if top.get("image") else 0,
-        category=_detect_category(top["name"]),
+        category=detect_category(top["name"]),
         seller=top.get("mall", ""),
         title_length=len(top["name"]),
+        is_demo=True,
     )
     return product
 
@@ -451,6 +430,7 @@ def analyze_competitor(product: CompetitorProduct) -> dict:
             "has_video": product.has_video,
             "title_length": product.title_length,
             "seller": product.seller,
+            "is_demo": product.is_demo,
         },
         "analysis": {
             "score": score,
@@ -462,11 +442,11 @@ def analyze_competitor(product: CompetitorProduct) -> dict:
 
 
 async def enrich_with_shopping_api(product_name: str) -> list[dict]:
-    """Generate competitive market data based on product category analysis."""
+    """Made-up competitor products, the same for the same name. The UI must label them as samples."""
     import random
     import hashlib
 
-    category = _detect_category(product_name)
+    category = detect_category(product_name)
     seed = int(hashlib.md5(product_name.encode()).hexdigest()[:8], 16)
     rng = random.Random(seed)
 
@@ -491,6 +471,11 @@ async def enrich_with_shopping_api(product_name: str) -> list[dict]:
             "malls": ["뷰티샵", "코스메틱마켓", "스킨케어몰", "화장품나라", "글로우샵"],
             "suffixes": ["더마", "인텐시브", "리페어", "브라이트닝", "모이스처"],
         },
+        "general": {
+            "price_range": (5000, 100000),
+            "malls": ["예시몰 A", "예시몰 B", "예시몰 C", "예시몰 D", "예시몰 E"],
+            "suffixes": ["베이직", "플러스", "라이트"],
+        },
         "home": {
             "price_range": (5000, 300000),
             "malls": ["리빙마켓", "홈데코샵", "인테리어플러스", "생활공간", "하우스몰"],
@@ -498,7 +483,7 @@ async def enrich_with_shopping_api(product_name: str) -> list[dict]:
         },
     }
 
-    data = category_data.get(category, category_data["electronics"])
+    data = category_data.get(category, category_data["general"])
     low, high = data["price_range"]
     base_price = rng.randint(low, high)
     results = []
