@@ -25,6 +25,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   const [uploadedImages, setUploadedImages] = useState<{ url: string; filename: string }[]>([]);
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
   const [savedHistory, setSavedHistory] = useState<any[]>([]);
   const [copiedField, setCopiedField] = useState("");
   const [competitorUrl, setCompetitorUrl] = useState("");
@@ -212,6 +213,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     }
     setActiveSection("thumbnail");
     setLoading(false);
+    setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 200);
 
     // Auto-save to history
     const entry = {
@@ -488,7 +490,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
       </div>
 
       {hasResult && (
-        <>
+        <div ref={resultRef}>
           {/* Section tabs */}
           <div style={{ display: "flex", gap: 2, marginBottom: 24, padding: 4, background: "var(--surface)", borderRadius: 12, border: "1px solid var(--border)" }}>
             {sections.map((s) => (
@@ -867,7 +869,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
               </div>
             </>
           )}
-        </>
+        </div>
       )}
 
       {/* === HISTORY === */}
