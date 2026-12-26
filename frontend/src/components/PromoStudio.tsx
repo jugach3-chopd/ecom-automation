@@ -1,6 +1,6 @@
 "use client";
 
-import { type ChangeEvent, useEffect, useRef, useState } from "react";
+import { type ChangeEvent, type Ref, useEffect, useRef, useState } from "react";
 import { load, loadAll, remove, save } from "@/lib/browserStore";
 
 interface PromoStudioProps {
@@ -248,6 +248,39 @@ function Caption({ label, edit }: { label: string; edit: Edit }) {
   );
 }
 
+async function drawSlide(element: HTMLElement) {
+  const { default: html2canvas } = await import("html2canvas");
+  return html2canvas(element, { scale: 1080 / element.offsetWidth, backgroundColor: null });
+}
+
+function downloadFile(url: string, name: string) {
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+}
+
+const safeName = (name: string) => name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/[. ]+$/, "").slice(0, 60) || "결과";
+
+function SlideArt({ ref, slide, text, url }: { ref?: Ref<HTMLDivElement>; slide: any; text: Text; url?: string }) {
+  return (
+    <div ref={ref} style={{
+      position: "relative", aspectRatio: "1/1", overflow: "hidden", color: "#fff",
+      background: `linear-gradient(135deg, ${slide.color_primary}, #1a1a2e)`,
+    }}>
+      {url && (
+        // A background, not <img>: html2canvas ignores object-fit and would stretch non-square photos.
+        <div style={{ position: "absolute", inset: 0, backgroundImage: `url("${url}")`, backgroundSize: "cover", backgroundPosition: "center" }} />
+      )}
+      <div style={{ position: "absolute", inset: 0, background: "linear-gradient(to bottom, rgba(0,0,0,0.72), rgba(0,0,0,0.35) 45%, rgba(0,0,0,0) 75%)" }} />
+      <div style={{ position: "absolute", top: 0, left: 0, right: 0, padding: 20, wordBreak: "keep-all", overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>
+        <div style={{ fontSize: 22, fontWeight: 800, lineHeight: 1.3, marginBottom: 8 }}>{text.headline}</div>
+        <div style={{ fontSize: 14, lineHeight: 1.5 }}>{text.body}</div>
+      </div>
+    </div>
+  );
+}
+
 function Slide({ slide, edit, image, photos, choice, onChoose }: {
   slide: any; edit: Edit; image?: ImageState; photos: Photo[]; choice: string; onChoose: (value: string) => void;
 }) {
@@ -259,12 +292,7 @@ function Slide({ slide, edit, image, photos, choice, onChoose }: {
     if (!ref.current) return;
     setSaving(true);
     try {
-      const { default: html2canvas } = await import("html2canvas");
-      const canvas = await html2canvas(ref.current, { scale: 1080 / ref.current.offsetWidth, backgroundColor: null });
-      const link = document.createElement("a");
-      link.href = canvas.toDataURL("image/png");
-      link.download = `slide-${slide.slide_number}.png`;
-      link.click();
+      downloadFile((await drawSlide(ref.current)).toDataURL("image/png"), `slide-${slide.slide_number}.png`);
     } finally {
       setSaving(false);
     }
@@ -272,20 +300,7 @@ function Slide({ slide, edit, image, photos, choice, onChoose }: {
 
   return (
     <div>
-      <div ref={ref} style={{
-        position: "relative", aspectRatio: "1/1", overflow: "hidden", color: "#fff",
-        background: `linear-gradient(135deg, ${slide.color_primary}, #1a1a2e)`,
-      }}>
-        {image?.url && (
-          // A background, not <img>: html2canvas ignores object-fit and would stretch non-square photos.
-          <div style={{ position: "absolute", inset: 0, backgroundImage: `url("${image.url}")`, backgroundSize: "cover", backgroundPosition: "center" }} />
-        )}
-        <div style={{ position: "absolute", inset: 0, background: "linear-gradient(to bottom, rgba(0,0,0,0.72), rgba(0,0,0,0.35) 45%, rgba(0,0,0,0) 75%)" }} />
-        <div style={{ position: "absolute", top: 0, left: 0, right: 0, padding: 20, wordBreak: "keep-all", overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>
-          <div style={{ fontSize: 22, fontWeight: 800, lineHeight: 1.3, marginBottom: 8 }}>{edit.text.headline}</div>
-          <div style={{ fontSize: 14, lineHeight: 1.5 }}>{edit.text.body}</div>
-        </div>
-      </div>
+      <SlideArt ref={ref} slide={slide} text={edit.text} url={image?.url} />
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 6, fontSize: 12, ...muted }}>
         <span>
           {slide.slide_number}장
@@ -334,6 +349,8 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const [createdAt, setCreatedAt] = useState(0);
   const [items, setItems] = useState<SavedItem[]>([]);
   const mounted = useRef(false);
+  const [exportState, setExportState] = useState("");
+  const exportArea = useRef<HTMLDivElement>(null);
   const [saveFailed, setSaveFailed] = useState(false);
 
   const [photos, setPhotos] = useState<Photo[]>([]);
@@ -499,7 +516,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
 
   const generateAll = async () => {
     const name = product.trim();
-    if (!name || busy || !restored) return;
+    if (!name || busy || exporting || !restored) return;
     const run = ++runId.current;
     setResultName(name); setInterrupted(false);
     // Keep the finished result and put the new one beside it.
@@ -569,18 +586,34 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     onEdit: (value) => setEdits((prev) => ({ ...prev, [key]: value })),
     onReset: () => setEdits(({ [key]: _, ...rest }) => rest),
   });
+  const scenesOf = (index: number) => {
+    const original: any[] = videos[index]?.script.scenes || [];
+    return (orders[index] || original.map((_, i) => i)).map((id) => {
+      const s = original[id] || BLANK_SCENE;
+      return {
+        id,
+        edit: editOf(`scene-${index}-${id}`, {
+          duration: String(s.duration_sec), text_overlay: s.text_overlay || "", narration: s.narration || "", description: s.description || "",
+        }),
+      };
+    });
+  };
+  const scriptText = (list: { edit: Edit }[]) => list.map(({ edit }, i) =>
+    `[${i + 1}컷 ${seconds(edit)}초]\n화면: ${edit.text.description}\n자막: ${edit.text.text_overlay}\n내레이션: ${edit.text.narration || "-"}`).join("\n\n");
+  const totalOf = (list: { edit: Edit }[]) => Math.round(list.reduce((sum, { edit }) => sum + seconds(edit), 0) * 10) / 10;
   const originalScenes: any[] = video?.script.scenes || [];
-  const order = orders[videoIdx] || originalScenes.map((_, i) => i);
-  const scenes = order.map((id) => {
-    const s = originalScenes[id] || BLANK_SCENE;
+  const scenes = scenesOf(videoIdx);
+  const order = scenes.map(({ id }) => id);
+
+  const slidesOf = (index: number) => (carousels[index]?.slides || []).map((slide: any, i: number) => {
+    const key = `${index}-${slide.slide_number}`;
+    const chosen = choices[key] === "ai" ? undefined : photos.find((p) => p.id === choices[key]) || photos[i % photos.length];
     return {
-      id,
-      edit: editOf(`scene-${videoIdx}-${id}`, {
-        duration: String(s.duration_sec), text_overlay: s.text_overlay || "", narration: s.narration || "", description: s.description || "",
-      }),
+      key, slide, chosen,
+      image: chosen ? { status: "done" as Status, url: chosen.url } : images[slide.image_role],
+      edit: editOf(`slide-${key}`, { headline: slide.headline, body: slide.body }),
     };
   });
-  const totalSeconds = Math.round(scenes.reduce((sum, { edit }) => sum + seconds(edit), 0) * 10) / 10;
   const changeOrder = (next?: number[], undo?: number[]) => {
     const set = (prev: Record<number, number[]>, value?: number[]) => {
       const { [videoIdx]: _, ...rest } = prev;
@@ -599,6 +632,49 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     ...carousels.map((v: any) => ({ label: `캐러셀 ${v.variant} · ${v.template_name}`, text: v.caption.caption })),
   ];
 
+  const exportResult = async () => {
+    if (!exportArea.current) return;
+    setExportState("준비 중");
+    try {
+      const { strToU8, zip } = await import("fflate");
+      const files: Record<string, Uint8Array> = {};
+      // The BOM and CRLF keep Korean text readable in older Windows programs.
+      const addText = (name: string, blocks: string[]) => {
+        if (blocks.length > 0) files[name] = strToU8(`\ufeff${blocks.join("\n\n\n")}\n`.replace(/\r?\n/g, "\r\n"));
+      };
+      addText("영상 대본.txt", videos.map((v, i) => {
+        const list = scenesOf(i);
+        return `■ 영상 ${v.variant} · ${VIDEO_TYPES[v.video_type] || v.video_type} (${totalOf(list)}초, ${list.length}컷)\n\n${scriptText(list)}`;
+      }));
+      addText("캡션.txt", captions.map((c) => `■ ${c.label}\n\n${editOf(`caption-${c.label}`, { caption: c.text }).text.caption}`));
+      addText("캐러셀 문구.txt", carousels.map((v, i) => `■ 캐러셀 ${v.variant} · ${v.template_name}\n\n${
+        slidesOf(i).map(({ slide, edit }: any) => `[${slide.slide_number}장]\n${edit.text.headline}\n${edit.text.body}`).join("\n\n")}`));
+
+      await document.fonts.ready;
+      const slides = Array.from(exportArea.current.children) as HTMLElement[];
+      for (const [i, slide] of slides.entries()) {
+        setExportState(`이미지 ${i + 1}/${slides.length}`);
+        const canvas = await drawSlide(slide.firstElementChild as HTMLElement);
+        const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+        if (!blob) throw new Error("PNG encoding failed");
+        files[slide.dataset.file!] = new Uint8Array(await blob.arrayBuffer());
+      }
+
+      const data = await new Promise<Uint8Array>((resolve, reject) =>
+        // PNGs are already compressed, so only store them.
+        zip(files, { level: 0 }, (error, out) => (error ? reject(error) : resolve(out))));
+      const url = URL.createObjectURL(new Blob([data as BlobPart], { type: "application/zip" }));
+      const day = new Date(createdAt);
+      downloadFile(url, `${safeName(resultName)}_홍보콘텐츠_${day.getMonth() + 1}월${day.getDate()}일.zip`);
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      setExportState("");
+    } catch (error) {
+      console.error("export failed", error);
+      setExportState("failed");
+    }
+  };
+  const exporting = exportState !== "" && exportState !== "failed";
+
   return (
     <div>
       <div style={{ marginBottom: 20 }}>
@@ -612,22 +688,28 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
         <div className="card" style={{ marginBottom: 20 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 12 }}>
             <h2 style={{ margin: 0 }}>저장된 결과 {items.length}개</h2>
-            <button type="button" onClick={() => showBlank()} disabled={locked || !worthSaving} style={{ fontSize: 13, padding: "6px 14px" }}>+ 새 제품</button>
+            <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button type="button" onClick={exportResult} disabled={locked || exporting || videos.length + carousels.length === 0} style={{ ...smallButton, fontSize: 13, padding: "6px 14px" }}>
+                {exporting ? `내보내는 중 · ${exportState}` : "열린 결과 내보내기 (ZIP)"}
+              </button>
+              <button type="button" onClick={() => showBlank()} disabled={locked || exporting || !worthSaving} style={{ fontSize: 13, padding: "6px 14px" }}>+ 새 제품</button>
+            </span>
           </div>
+          {exportState === "failed" && <p role="alert" style={{ fontSize: 13, margin: "0 0 12px" }}>파일로 내보내지 못했습니다. 다시 시도해 주세요.</p>}
           <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", gap: 8, flexWrap: "wrap", maxHeight: 180, overflowY: "auto" }}>
             {items.map((item) => {
               const open = item.id === resultId;
               const label = item.name || "이름 없음";
               return (
                 <li key={item.id} style={{ display: "flex", maxWidth: "100%", borderRadius: 8, overflow: "hidden", border: `1px solid ${open ? "var(--accent)" : "var(--border)"}` }}>
-                  <button type="button" aria-current={open || undefined} onClick={() => !open && openResult(item.id)} disabled={locked && !open}
+                  <button type="button" aria-current={open || undefined} onClick={() => !open && openResult(item.id)} disabled={(locked || exporting) && !open}
                     style={{ minWidth: 0, textAlign: "left", fontSize: 13, padding: "6px 12px", borderRadius: 0, border: "none", background: open ? "var(--accent)" : "var(--surface-2)", color: open ? "#fff" : "var(--text-secondary)" }}>
                     <span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
                     <span style={{ display: "block", fontSize: 11, fontWeight: 400 }}>
                       {new Date(item.createdAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
                     </span>
                   </button>
-                  <button type="button" aria-label={`${label} 결과 삭제`} onClick={() => removeResult(item)} disabled={locked}
+                  <button type="button" aria-label={`${label} 결과 삭제`} onClick={() => removeResult(item)} disabled={locked || exporting}
                     style={{ fontSize: 12, padding: "6px 10px", borderRadius: 0, border: "none", background: "var(--surface-2)", color: "var(--text-secondary)" }}>삭제</button>
                 </li>
               );
@@ -658,7 +740,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
               {Object.entries(PLATFORMS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
           </label>
-          <button onClick={generateAll} disabled={busy || !restored || !product.trim()}>{busy ? "생성 중..." : "콘텐츠 생성"}</button>
+          <button onClick={generateAll} disabled={busy || exporting || !restored || !product.trim()}>{busy ? "생성 중..." : "콘텐츠 생성"}</button>
         </div>
         <div style={{ marginTop: 16, paddingTop: 12, borderTop: "1px solid var(--border)", fontSize: 13 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
@@ -724,7 +806,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
                   </div>
                   <div className="card">
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-                      <h2 style={{ margin: 0 }}>{totalSeconds}초 · {scenes.length}컷</h2>
+                      <h2 style={{ margin: 0 }}>{totalOf(scenes)}초 · {scenes.length}컷</h2>
                       <span style={{ display: "flex", gap: 6 }}>
                         {beforeRemoval[videoIdx] && (
                           <button type="button" onClick={() => changeOrder(beforeRemoval[videoIdx])} style={smallButton}>삭제 취소</button>
@@ -732,8 +814,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
                         {(order.length !== originalScenes.length || order.some((id, i) => id !== i)) && (
                           <button type="button" title="추가한 컷은 빼고, 삭제하거나 옮긴 컷은 되돌립니다" onClick={() => changeOrder()} style={smallButton}>원래 구성으로</button>
                         )}
-                        <CopyButton text={scenes.map(({ edit }, i) =>
-                          `[${i + 1}컷 ${seconds(edit)}초]\n화면: ${edit.text.description}\n자막: ${edit.text.text_overlay}\n내레이션: ${edit.text.narration || "-"}`).join("\n\n")} />
+                        <CopyButton text={scriptText(scenes)} />
                       </span>
                     </div>
                     <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>
@@ -771,16 +852,10 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
                     </div>
                   )}
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 16 }}>
-                    {carousel.slides.map((s: any, i: number) => {
-                      const key = `${imageIdx}-${s.slide_number}`;
-                      const chosen = choices[key] === "ai" ? undefined : photos.find((p) => p.id === choices[key]) || photos[i % photos.length];
-                      return (
-                        <Slide key={key} slide={s} photos={photos} choice={chosen?.id || "ai"}
-                          edit={editOf(`slide-${key}`, { headline: s.headline, body: s.body })}
-                          image={chosen ? { status: "done", url: chosen.url } : images[s.image_role]}
-                          onChoose={(value) => setChoices((prev) => ({ ...prev, [key]: value }))} />
-                      );
-                    })}
+                    {slidesOf(imageIdx).map(({ key, slide, chosen, image, edit }: any) => (
+                      <Slide key={key} slide={slide} photos={photos} choice={chosen?.id || "ai"} edit={edit} image={image}
+                        onChoose={(value) => setChoices((prev) => ({ ...prev, [key]: value }))} />
+                    ))}
                   </div>
                 </>
               )}
@@ -862,6 +937,14 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
           )}
         </>
       )}
+      {/* Every slide at a fixed size, off screen, for the ZIP export. */}
+      <div ref={exportArea} aria-hidden="true" style={{ position: "fixed", top: 0, left: -10000, width: 360, pointerEvents: "none" }}>
+        {carousels.flatMap((v, i) => slidesOf(i).map(({ key, slide, edit, image }: any) => (
+          <div key={key} data-file={`캐러셀 ${v.variant} ${safeName(v.template_name)}/${String(slide.slide_number).padStart(2, "0")}.png`}>
+            <SlideArt slide={slide} text={edit.text} url={image?.url} />
+          </div>
+        )))}
+      </div>
     </div>
   );
 }
