@@ -148,10 +148,11 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     setCompetitorLoading(false);
   };
 
-  const generateAll = async () => {
-    if (!product.trim()) return;
+  const generateAll = async (overrideProduct?: string) => {
+    const productName = overrideProduct || product;
+    if (!productName.trim()) return;
     setLoading(true);
-    const keywords = product.split(" ");
+    const keywords = productName.split(" ");
     const weaknesses = competitorData?.analysis?.weaknesses || [];
     const competitorInfo = competitorData ? {
       competitor_name: competitorData.product?.product_name || "",
@@ -170,13 +171,13 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
       fetch("/api/v1/content/thumbnail/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ product_name: product, keywords, style: "clean_white", platform, competitor: competitorInfo }),
+        body: JSON.stringify({ product_name: productName, keywords, style: "clean_white", platform, competitor: competitorInfo }),
       }).then((r) => r.json()),
       fetch("/api/v1/content/detail-page/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          product_name: product,
+          product_name: productName,
           category_type: category,
           brand: "",
           price: 29900,
@@ -192,7 +193,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
       fetch("/api/v1/content/copy/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ product_name: product, keywords, platform, tone: "professional", category, competitor: competitorInfo }),
+        body: JSON.stringify({ product_name: productName, keywords, platform, tone: "professional", category, competitor: competitorInfo }),
       }).then((r) => r.json()),
     ]);
 
@@ -457,13 +458,14 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
               <div style={{ marginTop: 16, display: "flex", gap: 12, alignItems: "center" }}>
                 <button
                   onClick={() => {
+                    const name = competitorData?.product?.product_name || product;
                     if (competitorData?.product?.product_name) {
                       setProduct(competitorData.product.product_name);
                     }
                     if (competitorData?.product?.category) {
                       setCategory(competitorData.product.category);
                     }
-                    setTimeout(() => generateAll(), 100);
+                    generateAll(name);
                   }}
                   disabled={loading}
                   style={{
