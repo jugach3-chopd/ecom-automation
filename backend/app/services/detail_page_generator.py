@@ -47,10 +47,11 @@ HERO_GRADIENTS = {
 
 CSS = """
 <style>
-  .detail-page { max-width: 860px; margin: 0 auto; font-family: 'Pretendard', sans-serif; color: #333; }
+  .detail-page { max-width: 860px; margin: 0 auto; font-family: 'Pretendard', sans-serif; color: #333; word-break: keep-all; }
+  .detail-page h2 { color: inherit; }
   .hero { position: relative; text-align: center; }
   .usp { padding: 60px 20px; background: #f8f9fa; }
-  .usp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 30px; text-align: center; }
+  .usp-grid { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 30px; text-align: center; }
   .usp-item img { width: 64px; height: 64px; }
   .usp-item h3 { font-size: 18px; margin: 12px 0 6px; }
   .usp-item p { font-size: 14px; color: #666; }

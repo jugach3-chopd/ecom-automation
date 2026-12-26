@@ -1,0 +1,110 @@
+import type { ReactNode } from "react";
+
+/** Copy as the seller typed it. Half-typed values stay as they are; `tidyCopy` cleans them for use. */
+export type Copy = {
+  title: string; sub_title: string; description: string; seo_title: string; seo_description: string; cta_text: string;
+  bullet_points: string[]; tags: string[]; [key: string]: any;
+};
+
+export const tidyCopy = (raw: Copy): Copy => ({
+  ...raw,
+  bullet_points: raw.bullet_points.map((b) => b.trim()).filter(Boolean),
+  tags: [...new Set(raw.tags.flatMap((t) => t.split(/[\s,#]+/)).filter(Boolean))],
+});
+
+/** Leave out the items whose text was cleared. */
+export const tidyPage = (page: any) => {
+  const keep = (section: any, fields: string[]) =>
+    ({ items: (section?.items || []).filter((item: any) => fields.every((f) => item[f]?.trim())) });
+  return { ...page, usp_3: keep(page.usp_3, ["title"]), scenario: keep(page.scenario, ["text"]), qa: keep(page.qa, ["question", "answer"]) };
+};
+
+export const COPY_FIELDS = ["title", "sub_title", "description", "cta_text", "bullet_points"];
+export const SEO_FIELDS = ["seo_title", "seo_description", "tags"];
+
+export function EditField({ label, value, onChange, rows }: { label: string; value: string; onChange: (value: string) => void; rows?: number }) {
+  const style = { width: "100%", boxSizing: "border-box" as const, fontSize: 13, lineHeight: 1.6, padding: "8px 12px" };
+  return (
+    <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: "var(--text-secondary)" }}>
+      {label}
+      {rows
+        ? <textarea rows={rows} value={value} onChange={(e) => onChange(e.target.value)} style={{ ...style, resize: "vertical" }} />
+        : <input value={value} onChange={(e) => onChange(e.target.value)} style={style} />}
+    </label>
+  );
+}
+
+export function ResetButton({ onClick, disabled }: { onClick: () => void; disabled: boolean }) {
+  return (
+    <button type="button" onClick={onClick} disabled={disabled} style={{
+      alignSelf: "flex-start", fontSize: 12, padding: "5px 12px", borderRadius: 6,
+      background: "var(--surface-2)", border: "1px solid var(--border)", color: "var(--text-secondary)",
+    }}>처음 문구로 되돌리기</button>
+  );
+}
+
+type EditorProps = { copy: Copy; onChange: (changes: Partial<Copy>) => void; reset: ReactNode };
+const column = { display: "flex", flexDirection: "column" as const, gap: 14 };
+
+export function CopyEditor({ copy, onChange, reset, titleLimit, descriptionLimit }: EditorProps & { titleLimit: number; descriptionLimit: number }) {
+  return (
+    <div style={column}>
+      <EditField label={`제목 (${copy.title.length}/${titleLimit}자)`} value={copy.title} onChange={(title) => onChange({ title })} />
+      <EditField label="부제목" value={copy.sub_title} onChange={(sub_title) => onChange({ sub_title })} />
+      <EditField label={`상세 설명 (${copy.description.length}/${descriptionLimit}자)`} rows={14} value={copy.description} onChange={(description) => onChange({ description })} />
+      <EditField label="구매 유도 문구" value={copy.cta_text} onChange={(cta_text) => onChange({ cta_text })} />
+      <EditField label="핵심 셀링포인트 (한 줄에 하나씩)" rows={5} value={copy.bullet_points.join("\n")} onChange={(text) => onChange({ bullet_points: text.split("\n") })} />
+      {reset}
+    </div>
+  );
+}
+
+export function SeoEditor({ copy, onChange, reset }: EditorProps) {
+  return (
+    <div style={column}>
+      <EditField label="SEO 제목" value={copy.seo_title} onChange={(seo_title) => onChange({ seo_title })} />
+      <EditField label={`SEO 메타 설명 (${copy.seo_description.length}/160자)`} rows={3} value={copy.seo_description} onChange={(seo_description) => onChange({ seo_description })} />
+      <EditField label="판매 태그 (띄어쓰기나 쉼표로 구분)" rows={3} value={copy.tags.join(" ")} onChange={(text) => onChange({ tags: [text] })} />
+      {reset}
+    </div>
+  );
+}
+
+export function PageEditor({ page, onChange, reset }: { page: any; onChange: (page: any) => void; reset: ReactNode }) {
+  const set = (section: string, changes: any) => onChange({ ...page, [section]: { ...page[section], ...changes } });
+  const setItem = (section: string, index: number, changes: any) =>
+    set(section, { items: page[section].items.map((item: any, i: number) => (i === index ? { ...item, ...changes } : item)) });
+  const group = (title: string, children: ReactNode) => (
+    <fieldset style={{ ...column, gap: 8, border: "none", margin: 0, padding: 0 }}>
+      <legend style={{ fontSize: 13, fontWeight: 700, padding: 0, marginBottom: 6 }}>{title}</legend>
+      {children}
+    </fieldset>
+  );
+  const items = (section: string): any[] => page[section]?.items || [];
+  return (
+    <div style={column}>
+      {group("맨 위 문구", <>
+        <EditField label="큰 제목" value={page.hero.headline} onChange={(headline) => set("hero", { headline })} />
+        <EditField label="설명" value={page.hero.sub_headline} onChange={(sub_headline) => set("hero", { sub_headline })} />
+      </>)}
+      {items("usp_3").length > 0 && group("핵심 장점", items("usp_3").map((u, i) => (
+        <div key={i} style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 8 }}>
+          <EditField label={`장점 ${i + 1}`} value={u.title} onChange={(title) => setItem("usp_3", i, { title })} />
+          <EditField label="설명" value={u.desc} onChange={(desc) => setItem("usp_3", i, { desc })} />
+        </div>
+      )))}
+      {items("scenario").length > 0 && group("이런 분께 추천합니다", items("scenario").map((s, i) => (
+        <EditField key={i} label={`추천 ${i + 1}`} value={s.text} onChange={(text) => setItem("scenario", i, { text })} />
+      )))}
+      {items("qa").length > 0 && group("자주 묻는 질문", items("qa").map((q, i) => (
+        <div key={i} style={{ ...column, gap: 6 }}>
+          <EditField label={`질문 ${i + 1}`} value={q.question} onChange={(question) => setItem("qa", i, { question })} />
+          <EditField label="답변" rows={2} value={q.answer} onChange={(answer) => setItem("qa", i, { answer })} />
+        </div>
+      )))}
+      {group("맨 아래 문구", <EditField label="구매 유도 문구" value={page.cta.headline} onChange={(headline) => set("cta", { headline })} />)}
+      <p style={{ fontSize: 12, margin: 0, color: "var(--text-secondary)" }}>장점, 추천, 질문은 칸을 비우면 상세페이지에서 빠집니다.</p>
+      {reset}
+    </div>
+  );
+}

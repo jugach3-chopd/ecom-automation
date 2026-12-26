@@ -3,6 +3,9 @@
 import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import DemoNotice from "@/components/DemoNotice";
+import {
+  type Copy, COPY_FIELDS, CopyEditor, EditField, PageEditor, ResetButton, SEO_FIELDS, SeoEditor, tidyCopy, tidyPage,
+} from "@/components/ContentEditors";
 import { load, loadAll, remove, save } from "@/lib/browserStore";
 import { downloadFile, downloadZip, drawSquare, pngBytes, safeName, textBytes } from "@/lib/exportFiles";
 import { AI_FOLDER, IMAGE_TYPES, type ImageEntry, PHOTO_FOLDER, readContentExport, restoreFile } from "@/lib/contentResult";
@@ -44,6 +47,8 @@ async function inlineImages(html: string): Promise<string> {
   }
   return html;
 }
+
+const originalOf = (entry: any) => ({ copy: entry.copyResult.copy, texts: entry.thumbnailVariants?.map((v: any) => v.text) });
 
 const imageOf = (v: any): string | undefined => v.photo || v.generated_image?.url;
 
@@ -120,7 +125,12 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   const [saveFailed, setSaveFailed] = useState(false);
   const keywordRef = useRef<string | undefined>(undefined);
   const runningRef = useRef(new Set<number>());
-  const deletedRef = useRef(new Set<number>());
+  // The newest state of every result. Edits and pictures arrive separately, and neither may overwrite the other.
+  const latestRef = useRef(new Map<number, any>());
+  const detailRunRef = useRef(new Map<number, number>());
+  const detailTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [editing, setEditing] = useState(false);
+  const [detailError, setDetailError] = useState(false);
   const [platform, setPlatform] = useState("smartstore");
   const [loading, setLoading] = useState(false);
   const [activeSection, setActiveSection] = useState("thumbnail");
@@ -187,6 +197,8 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     }
   };
 
+  const shown = savedHistory.find((h) => h.id === shownId);
+  const copy: Copy | null = copyResult?.copy ? tidyCopy(copyResult.copy) : null;
   const imagesPending = thumbnailVariants.some((v) => !imageOf(v) && !v.generated_image?.failed);
 
   const exportResult = async () => {
@@ -195,7 +207,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     setExportNote("");
     try {
       const files: Record<string, Uint8Array> = {};
-      const copy = copyResult.copy;
+      if (!copy) throw new Error("nothing to export");
       files["판매 문구.txt"] = textBytes(([
         ["제목", copy.title], ["부제목", copy.sub_title], ["상세 설명", copy.description],
         ["태그", (copy.tags || []).map((t: string) => `#${t}`).join(" ")],
@@ -256,6 +268,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     try {
       const { lost, inputs: saved, ...result } = await readContentExport(file);
       const entry = { ...newEntry(saved), ...result };
+      latestRef.current.set(entry.id, entry);
       await save(RESULT_KEY + entry.id, entry).catch(() => setSaveFailed(true));
       setSavedHistory((prev) => [entry, ...prev]);
       loadFromHistory(entry);
@@ -269,7 +282,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
 
   const show = (entry: any) => {
     shownRef.current = entry.id;
-    if (entry.id !== shownId) setExportNote("");
+    if (entry.id !== shownId) { setExportNote(""); setDetailError(false); }
     setShownId(entry.id);
     setShownName(entry.product);
     setThumbnailVariants(entry.thumbnailVariants || []);
@@ -301,7 +314,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
 
   const deleteFromHistory = (entry: any) => {
     if (!confirm(`"${entry.product}" 결과를 삭제할까요? 되돌릴 수 없습니다.`)) return;
-    deletedRef.current.add(entry.id);
+    latestRef.current.delete(entry.id);
     setSavedHistory((prev) => prev.filter((h) => h.id !== entry.id));
     remove(RESULT_KEY + entry.id).catch(() => setSaveFailed(true));
     if (shownRef.current === entry.id) show({ id: 0, product: "" });
@@ -312,6 +325,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     Promise.all([loadAll<any>(RESULT_KEY), load<any>(CURRENT_KEY)]).then(([rows, current]) => {
       if (cancelled) return;
       const entries = rows.map((row) => row.value).sort((a, b) => b.id - a.id);
+      entries.forEach((e) => latestRef.current.set(e.id, e));
       setSavedHistory(entries);
       if (current) {
         keywordRef.current = current.keyword;
@@ -403,62 +417,108 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     setCompetitorLoading(false);
   };
 
+  const patch = (id: number, changes: any) => {
+    const old = latestRef.current.get(id);
+    if (!old) return; // deleted meanwhile
+    const entry = { ...old, ...changes };
+    latestRef.current.set(id, entry);
+    if (shownRef.current === id) show(entry);
+    setSavedHistory((prev) => prev.map((h) => (h.id === id ? entry : h)));
+    save(RESULT_KEY + id, entry).catch(() => setSaveFailed(true));
+  };
+
+  /** Build the detail page from the newest copy and picture. An older build that finishes later is dropped. */
+  const buildDetail = async (id: number) => {
+    const entry = latestRef.current.get(id);
+    if (!entry) return;
+    const run = (detailRunRef.current.get(id) || 0) + 1;
+    detailRunRef.current.set(id, run);
+    const photos = entry.inputs.uploadedImages.map((img: any) => img.url);
+    const ready = entry.detailImage || entry.thumbnailVariants?.find((v: any) => v.generated_image?.url)?.generated_image.url;
+    const images = photos.length ? photos : ready ? [ready] : [];
+    const { copy, category } = entry.copyResult;
+    const d = await post("/detail-page/generate", { ...entry.info, usps: [], category_type: category, copy_data: tidyPage(copy.page), images });
+    if (detailRunRef.current.get(id) !== run) return;
+    patch(id, { detailHtml: d.html, detailSections: d.sections, missingSections: d.missing, detailImage: images[0], detailStale: false });
+  };
+
+  const rebuildDetail = (id: number) => {
+    setDetailError(false);
+    buildDetail(id).catch(() => { if (shownRef.current === id) setDetailError(true); });
+  };
+
+  /** Change the copy of the result on screen, keeping the first version so it can be brought back. */
+  const editCopy = (changes: Partial<Copy>) => {
+    const entry = latestRef.current.get(shownId);
+    if (!entry) return;
+    const { copyResult: old } = entry;
+    patch(shownId, {
+      copyResult: { ...old, copy: { ...old.copy, ...changes } },
+      original: entry.original || originalOf(entry),
+      ...(changes.page && { detailStale: true }),
+    });
+    if (!changes.page) return;
+    // An older build must not land on top of this edit while the timer waits.
+    detailRunRef.current.set(shownId, (detailRunRef.current.get(shownId) || 0) + 1);
+    clearTimeout(detailTimerRef.current);
+    detailTimerRef.current = setTimeout(rebuildDetail, 600, shownId);
+  };
+
+  const editThumbnail = (index: number, text: string) => {
+    const entry = latestRef.current.get(shownId);
+    if (!entry) return;
+    patch(shownId, {
+      thumbnailVariants: entry.thumbnailVariants.map((v: any, i: number) => (i === index ? { ...v, text } : v)),
+      original: entry.original?.texts ? entry.original : { ...originalOf(entry), ...entry.original, texts: originalOf(entry).texts },
+    });
+  };
+
   /** Makes whatever the entry still lacks, so a run cut off by a refresh picks up where it stopped. */
   const finish = async (saved: any) => {
-    if (runningRef.current.has(saved.id)) return;
-    runningRef.current.add(saved.id);
-    let entry = saved;
-    const update = (changes: any) => {
-      entry = { ...entry, ...changes };
-      if (deletedRef.current.has(entry.id)) return;
-      if (shownRef.current === entry.id) show(entry);
-      setSavedHistory((prev) => prev.map((h) => (h.id === entry.id ? entry : h)));
-      save(RESULT_KEY + entry.id, entry).catch(() => setSaveFailed(true));
-    };
-    const { info, copyResult: copy } = entry;
-    const photos: string[] = entry.inputs.uploadedImages.map((img: any) => img.url);
-    const makeDetail = (images: string[]) =>
-      post("/detail-page/generate", { ...info, category_type: copy.category, copy_data: copy.copy.page, images })
-        .then((d) => update({ detailHtml: d.html, detailSections: d.sections, missingSections: d.missing, detailImage: images[0] }));
+    const { id } = saved;
+    if (runningRef.current.has(id)) return;
+    runningRef.current.add(id);
+    const latest = () => latestRef.current.get(id) || saved;
+    const { info, copyResult: copy } = saved;
+    const photos: string[] = saved.inputs.uploadedImages.map((img: any) => img.url);
 
     // The seller's own photo is always better than an AI picture, so AI fills in only without one.
     const makeImages = async () => {
       if (photos.length) return;
       let adding = false;
-      const addToDetail = async (url: string) => {
-        if (entry.detailImage || adding) return;
+      const addToDetail = async () => {
+        if (latest().detailImage || adding) return;
         adding = true;
-        await makeDetail([url]).catch(() => {});
+        await buildDetail(id).catch(() => {});
         adding = false;
       };
-      const ready = entry.thumbnailVariants.find((v: any) => v.generated_image?.url);
-      if (ready) await addToDetail(ready.generated_image.url);
-      await Promise.all(entry.thumbnailVariants.map(async (v: any, i: number) => {
+      if (latest().thumbnailVariants.some((v: any) => v.generated_image?.url)) await addToDetail();
+      await Promise.all(latest().thumbnailVariants.map(async (v: any, i: number) => {
         if (v.generated_image) return;
         let image: any = { failed: true };
         try {
           if (v.prompt) {
-            const made = await post("/image/generate", { prompt: v.prompt, width: v.dimensions[0], height: v.dimensions[1], product_name: entry.product });
+            const made = await post("/image/generate", { prompt: v.prompt, width: v.dimensions[0], height: v.dimensions[1], product_name: saved.product });
             if (made.url) image = { url: made.url };
           }
         } catch { /* shown as failed */ }
-        update({ thumbnailVariants: entry.thumbnailVariants.map((pv: any, pi: number) => (pi === i ? { ...pv, generated_image: image } : pv)) });
-        if (image.url) await addToDetail(image.url);
+        patch(id, { thumbnailVariants: latest().thumbnailVariants.map((pv: any, pi: number) => (pi === i ? { ...pv, generated_image: image } : pv)) });
+        if (image.url) await addToDetail();
       }));
     };
 
     try {
       await Promise.all([
-        entry.thumbnailVariants || post("/thumbnail/generate", { ...info, texts: copy.copy.thumbnail_texts })
-          .then((d) => update({ thumbnailVariants: d.variants.map((v: any) => ({ ...v, photo: photos[0] })) })),
-        entry.detailHtml || makeDetail(photos),
+        saved.thumbnailVariants || post("/thumbnail/generate", { ...info, texts: copy.copy.thumbnail_texts })
+          .then((d) => patch(id, { thumbnailVariants: d.variants.map((v: any) => ({ ...v, photo: photos[0] })) })),
+        (saved.detailHtml && !saved.detailStale) || buildDetail(id),
       ]);
     } catch (error) {
-      runningRef.current.delete(entry.id);
+      runningRef.current.delete(id);
       throw error;
     }
     // Pictures take minutes; the caller does not wait for them.
-    makeImages().finally(() => runningRef.current.delete(entry.id));
+    makeImages().finally(() => runningRef.current.delete(id));
   };
 
   const generateAll = async (overrideProduct?: string) => {
@@ -475,6 +535,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
       const isDemo = competitorData?.product?.is_demo;
       const copy = await post("/copy/generate", { ...info, improve: isDemo ? [] : competitorData?.analysis?.weaknesses || [] });
       entry = { ...entry, copyResult: copy };
+      latestRef.current.set(entry.id, entry);
       setSavedHistory((prev) => [entry, ...prev]);
       save(RESULT_KEY + entry.id, entry).catch(() => setSaveFailed(true));
       if (shownRef.current === entry.id) show(entry);
@@ -510,7 +571,15 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     amazon: { title: 200, tags: 7, desc: 2000, tips: "Backend keywords 활용, 제목에 핵심 스펙 포함" },
   };
 
-  const rules = platformRules[platform] || platformRules.smartstore;
+  const rules = platformRules[shown?.platform || platform] || platformRules.smartstore;
+
+  const resetOf = (fields: string[]) => {
+    const first = shown?.original?.copy;
+    const pick = (from: any) => Object.fromEntries(fields.map((f) => [f, from[f]]));
+    return (
+      <ResetButton disabled={!first || JSON.stringify(pick(first)) === JSON.stringify(pick(copyResult.copy))} onClick={() => editCopy(pick(first))} />
+    );
+  };
 
   return (
     <div>
@@ -803,7 +872,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                 {s.label}
               </button>
             ))}
-            <button type="button" onClick={exportResult} disabled={exporting || loading || imagesPending || !copyResult?.copy || !detailHtml}
+            <button type="button" onClick={exportResult} disabled={exporting || loading || imagesPending || shown?.detailStale || !copyResult?.copy || !detailHtml}
               title={imagesPending ? "이미지가 모두 만들어지면 내보낼 수 있습니다" : undefined}
               style={{ marginLeft: "auto", fontSize: 12, padding: "8px 14px" }}>
               {exporting ? "내보내는 중..." : imagesPending ? "이미지 완성 후 내보내기" : "전체 내보내기 (ZIP)"}
@@ -824,6 +893,11 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                   ? "제품 장점과 상품 정보가 비어 있어 AI가 일반적인 특징으로 썼습니다. 실제와 다른 내용이 있는지 꼭 확인하고, 장점을 입력해 다시 만드는 것을 권합니다."
                   : "AI가 쓴 문구와 이미지는 실제 제품과 다를 수 있습니다. 게시하기 전에 사실인지 확인하세요."}
               </span>
+              {shown && (
+                <button type="button" aria-pressed={editing} onClick={() => setEditing(!editing)} style={{ marginLeft: "auto", flexShrink: 0, fontSize: 12, padding: "6px 14px" }}>
+                  {editing ? "수정 마치기" : "문구 수정"}
+                </button>
+              )}
             </div>
           )}
 
@@ -848,6 +922,14 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                       }}>PNG 다운로드</button>
                     </div>
                     <ThumbnailArt variant={v} name={shownName} />
+                    {/* Amazon does not allow text on the main picture. */}
+                    {editing && shown && shown.platform !== "amazon" && (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 12 }}>
+                        <EditField label="썸네일 문구 (비우면 문구 없이 나옵니다)" value={v.text} onChange={(text) => editThumbnail(thumbnailVariants.indexOf(v), text)} />
+                        <ResetButton disabled={!shown.original?.texts || shown.original.texts[thumbnailVariants.indexOf(v)] === v.text}
+                          onClick={() => editThumbnail(thumbnailVariants.indexOf(v), shown.original.texts[thumbnailVariants.indexOf(v)])} />
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -855,60 +937,64 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
           )}
 
           {/* === COPY === */}
-          {activeSection === "copy" && copyResult?.copy && (
+          {activeSection === "copy" && copy && (
             <div className="grid grid-2">
               {/* Main copy */}
               <div className="card">
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <h2>판매 제목 & 카피</h2>
                   <button onClick={() => copyToClipboard(
-                    `[제목]\n${copyResult.copy.title}\n\n[부제목]\n${copyResult.copy.sub_title}\n\n[상세 설명]\n${copyResult.copy.description}\n\n[태그]\n${(copyResult.copy.tags || []).map((t: string) => `#${t}`).join(" ")}`,
+                    `[제목]\n${copy.title}\n\n[부제목]\n${copy.sub_title}\n\n[상세 설명]\n${copy.description}\n\n[태그]\n${(copy.tags || []).map((t: string) => `#${t}`).join(" ")}`,
                     "all"
                   )} style={{ fontSize: 11, padding: "5px 12px", background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: 6, cursor: "pointer", color: "var(--text-secondary)" }}>
                     {copiedField === "all" ? "복사됨!" : "전체 복사"}
                   </button>
                 </div>
+                {editing ? (
+                  <CopyEditor copy={copyResult.copy} onChange={editCopy} reset={resetOf(COPY_FIELDS)} titleLimit={rules.title} descriptionLimit={rules.desc} />
+                ) : (
                 <div style={{ display: "flex", flexDirection: "column", gap: 16, fontSize: 14 }}>
                   <div>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                      <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>제목 ({copyResult.copy.title?.length || 0}/{rules.title}자)</span>
-                      <button onClick={() => copyToClipboard(copyResult.copy.title, "title")} style={{ fontSize: 10, padding: "2px 8px", background: "none", border: "1px solid var(--border)", borderRadius: 4, cursor: "pointer", color: "var(--text-secondary)" }}>
+                      <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>제목 ({copy.title?.length || 0}/{rules.title}자)</span>
+                      <button onClick={() => copyToClipboard(copy.title, "title")} style={{ fontSize: 10, padding: "2px 8px", background: "none", border: "1px solid var(--border)", borderRadius: 4, cursor: "pointer", color: "var(--text-secondary)" }}>
                         {copiedField === "title" ? "복사됨!" : "복사"}
                       </button>
                     </div>
                     <div style={{ fontSize: 18, fontWeight: 700, padding: 12, background: "var(--surface-2)", borderRadius: 8 }}>
-                      {copyResult.copy.title}
+                      {copy.title}
                     </div>
                   </div>
                   <div>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
                       <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>부제목</span>
-                      <button onClick={() => copyToClipboard(copyResult.copy.sub_title, "subtitle")} style={{ fontSize: 10, padding: "2px 8px", background: "none", border: "1px solid var(--border)", borderRadius: 4, cursor: "pointer", color: "var(--text-secondary)" }}>
+                      <button onClick={() => copyToClipboard(copy.sub_title, "subtitle")} style={{ fontSize: 10, padding: "2px 8px", background: "none", border: "1px solid var(--border)", borderRadius: 4, cursor: "pointer", color: "var(--text-secondary)" }}>
                         {copiedField === "subtitle" ? "복사됨!" : "복사"}
                       </button>
                     </div>
                     <div style={{ fontSize: 15, padding: 12, background: "var(--surface-2)", borderRadius: 8 }}>
-                      {copyResult.copy.sub_title}
+                      {copy.sub_title}
                     </div>
                   </div>
                   <div>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
                       <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>상세 설명</span>
-                      <button onClick={() => copyToClipboard(copyResult.copy.description, "desc")} style={{ fontSize: 10, padding: "2px 8px", background: "none", border: "1px solid var(--border)", borderRadius: 4, cursor: "pointer", color: "var(--text-secondary)" }}>
+                      <button onClick={() => copyToClipboard(copy.description, "desc")} style={{ fontSize: 10, padding: "2px 8px", background: "none", border: "1px solid var(--border)", borderRadius: 4, cursor: "pointer", color: "var(--text-secondary)" }}>
                         {copiedField === "desc" ? "복사됨!" : "복사"}
                       </button>
                     </div>
                     <div style={{ fontSize: 13, padding: 12, background: "var(--surface-2)", borderRadius: 8, whiteSpace: "pre-wrap", maxHeight: 400, overflow: "auto", lineHeight: 1.7 }}>
-                      {copyResult.copy.description}
+                      {copy.description}
                     </div>
                   </div>
                   <div style={{
                     background: "var(--accent)", color: "white", padding: "10px 20px",
                     borderRadius: 8, fontWeight: 600, textAlign: "center", fontSize: 15,
                   }}>
-                    {copyResult.copy.cta_text}
+                    {copy.cta_text}
                   </div>
                 </div>
+                )}
               </div>
 
               {/* Bullet points & platform rules */}
@@ -916,7 +1002,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                 <div className="card" style={{ marginBottom: 16 }}>
                   <h2>핵심 셀링포인트</h2>
                   <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    {copyResult.copy.bullet_points?.map((bp: string, i: number) => (
+                    {copy.bullet_points?.map((bp: string, i: number) => (
                       <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13 }}>
                         <span style={{ color: "var(--green)", fontWeight: 700, flexShrink: 0 }}>✓</span>
                         <span>{bp}</span>
@@ -929,22 +1015,22 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                   <div style={{ fontSize: 12, display: "flex", flexDirection: "column", gap: 8 }}>
                     <div style={{ display: "flex", justifyContent: "space-between" }}>
                       <span style={{ color: "var(--text-secondary)" }}>제목 길이</span>
-                      <span className={`badge ${(copyResult.copy.title?.length || 0) <= rules.title ? "badge-green" : "badge-red"}`}>
-                        {copyResult.copy.title?.length || 0}/{rules.title}자
+                      <span className={`badge ${(copy.title?.length || 0) <= rules.title ? "badge-green" : "badge-red"}`}>
+                        {copy.title?.length || 0}/{rules.title}자
                       </span>
                     </div>
                     {rules.tags > 0 && (
                       <div style={{ display: "flex", justifyContent: "space-between" }}>
                         <span style={{ color: "var(--text-secondary)" }}>태그 수</span>
-                        <span className={`badge ${(copyResult.copy.tags?.length || 0) <= rules.tags ? "badge-green" : "badge-red"}`}>
-                          {copyResult.copy.tags?.length || 0}/{rules.tags}개
+                        <span className={`badge ${(copy.tags?.length || 0) <= rules.tags ? "badge-green" : "badge-red"}`}>
+                          {copy.tags?.length || 0}/{rules.tags}개
                         </span>
                       </div>
                     )}
                     <div style={{ display: "flex", justifyContent: "space-between" }}>
                       <span style={{ color: "var(--text-secondary)" }}>설명 길이</span>
-                      <span className={`badge ${(copyResult.copy.description?.length || 0) <= rules.desc ? "badge-green" : "badge-red"}`}>
-                        {copyResult.copy.description?.length || 0}/{rules.desc}자
+                      <span className={`badge ${(copy.description?.length || 0) <= rules.desc ? "badge-green" : "badge-red"}`}>
+                        {copy.description?.length || 0}/{rules.desc}자
                       </span>
                     </div>
                     <div style={{ marginTop: 8, padding: 8, background: "var(--surface-2)", borderRadius: 6, fontSize: 11, color: "var(--text-secondary)" }}>
@@ -967,6 +1053,9 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                     HTML 다운로드
                   </button>
                 </div>
+                {editing ? (
+                  <PageEditor page={copyResult.copy.page} onChange={(page) => editCopy({ page })} reset={resetOf(["page"])} />
+                ) : (
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   {detailSections.map((s, i) => (
                     <div key={s} style={{
@@ -979,6 +1068,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                     </div>
                   ))}
                 </div>
+                )}
                 {missingSections.length > 0 && (
                   <div style={{ marginTop: 12, fontSize: 12, lineHeight: 1.6, color: "var(--text-secondary)" }}>
                     넣지 않은 섹션: {missingSections.map((s) => sectionLabels[s] || s).join(", ")}.
@@ -986,9 +1076,15 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                   </div>
                 )}
               </div>
-              {/* Preview */}
-              <div className="card">
-                <h2>미리보기</h2>
+              {/* Preview, kept in view next to a long form */}
+              <div className="card" style={{ position: "sticky", top: 16, alignSelf: "start" }}>
+                <h2>미리보기{shown?.detailStale && !detailError && <span role="status" style={{ marginLeft: 8, fontSize: 12, fontWeight: 400, color: "var(--text-secondary)" }}>수정 내용 반영 중...</span>}</h2>
+                {detailError && (
+                  <p role="alert" style={{ fontSize: 13, color: "var(--red)" }}>
+                    수정 내용을 미리보기에 반영하지 못했습니다. 수정한 문구는 저장되어 있습니다.{" "}
+                    <button type="button" onClick={() => rebuildDetail(shownId)} style={{ fontSize: 12, padding: "4px 10px" }}>다시 반영</button>
+                  </p>
+                )}
                 <div style={{
                   background: "#fff", borderRadius: 8, overflow: "auto", maxHeight: 600, border: "1px solid var(--border)",
                 }} dangerouslySetInnerHTML={{ __html: detailHtml }} />
@@ -997,33 +1093,40 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
           )}
 
           {/* === SEO / TAGS === */}
-          {activeSection === "seo" && copyResult?.copy && (
+          {activeSection === "seo" && copy && (
             <>
               <div className="grid grid-2" style={{ marginBottom: 20 }}>
+                {editing ? (
+                <div className="card">
+                  <h2>SEO와 태그 수정</h2>
+                  <SeoEditor copy={copyResult.copy} onChange={editCopy} reset={resetOf(SEO_FIELDS)} />
+                </div>
+                ) : (
                 <div className="card">
                   <h2>SEO 제목</h2>
                   <div style={{ fontSize: 16, fontWeight: 600, padding: 12, background: "var(--surface-2)", borderRadius: 8, marginBottom: 12 }}>
-                    {copyResult.copy.seo_title}
+                    {copy.seo_title}
                   </div>
                   <h2>SEO 메타 설명</h2>
                   <div style={{ fontSize: 13, padding: 12, background: "var(--surface-2)", borderRadius: 8, color: "var(--text-secondary)" }}>
-                    {copyResult.copy.seo_description}
+                    {copy.seo_description}
                   </div>
                   <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 8 }}>
-                    {copyResult.copy.seo_description?.length || 0}/160자
+                    {copy.seo_description?.length || 0}/160자
                   </div>
                 </div>
+                )}
                 <div className="card">
                   <h2>검색 미리보기</h2>
                   <div style={{ padding: 16, background: "#fff", borderRadius: 8, border: "1px solid #ddd" }}>
                     <div style={{ color: "#1a0dab", fontSize: 16, fontWeight: 500, marginBottom: 4, cursor: "pointer" }}>
-                      {copyResult.copy.seo_title}
+                      {copy.seo_title}
                     </div>
                     <div style={{ color: "#006621", fontSize: 13, marginBottom: 4 }}>
                       {platform === "smartstore" ? "smartstore.naver.com" : platform === "coupang" ? "www.coupang.com" : "www.amazon.com"} › ...
                     </div>
                     <div style={{ color: "#545454", fontSize: 13, lineHeight: 1.5 }}>
-                      {copyResult.copy.seo_description}
+                      {copy.seo_description}
                     </div>
                   </div>
                 </div>
@@ -1031,13 +1134,13 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
               {/* Tags */}
               <div className="card">
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <h2>판매 태그 ({copyResult.copy.tags?.length || 0}개)</h2>
-                  <button onClick={() => copyToClipboard((copyResult.copy.tags || []).map((t: string) => `#${t}`).join(" "), "tags")} style={{ fontSize: 11, padding: "5px 12px", background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: 6, cursor: "pointer", color: "var(--text-secondary)" }}>
+                  <h2>판매 태그 ({copy.tags?.length || 0}개)</h2>
+                  <button onClick={() => copyToClipboard((copy.tags || []).map((t: string) => `#${t}`).join(" "), "tags")} style={{ fontSize: 11, padding: "5px 12px", background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: 6, cursor: "pointer", color: "var(--text-secondary)" }}>
                     {copiedField === "tags" ? "복사됨!" : "태그 복사"}
                   </button>
                 </div>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
-                  {copyResult.copy.tags?.map((t: string, i: number) => (
+                  {copy.tags?.map((t: string, i: number) => (
                     <span key={i} style={{
                       padding: "6px 14px", background: "var(--surface-2)", borderRadius: 20,
                       fontSize: 13, border: "1px solid var(--border)", cursor: "pointer",
@@ -1050,11 +1153,11 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                 <h2>키워드 포함 현황</h2>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   {shownName.split(" ").filter(Boolean).map((kw, i) => {
-                    const title = copyResult.copy.title || "";
-                    const desc = copyResult.copy.description || "";
+                    const title = copy.title || "";
+                    const desc = copy.description || "";
                     const inTitle = title.includes(kw);
                     const inDesc = desc.includes(kw);
-                    const inTags = copyResult.copy.tags?.some((t: string) => t.includes(kw));
+                    const inTags = copy.tags?.some((t: string) => t.includes(kw));
                     return (
                       <div key={i} style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 13 }}>
                         <strong style={{ width: 100 }}>{kw}</strong>

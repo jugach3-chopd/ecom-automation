@@ -12,8 +12,8 @@ export type ImageEntry = { url: string; path: string; type: string };
 
 /** The file that lets an exported ZIP be opened again. The detail page is left out, because it is rebuilt from the copy. */
 export function restoreFile(entry: any, images: ImageEntry[]): Record<string, Uint8Array> {
-  const { inputs, copyResult, thumbnailVariants } = entry;
-  const data = { version: 1, kind: "content", result: { inputs, copyResult, thumbnailVariants }, images };
+  const { inputs, copyResult, thumbnailVariants, original } = entry;
+  const data = { version: 1, kind: "content", result: { inputs, copyResult, thumbnailVariants, original }, images };
   return { [DATA_FILE]: new TextEncoder().encode(JSON.stringify(data)) };
 }
 
@@ -51,7 +51,7 @@ export async function readContentExport(file: File) {
   const raw = data.result;
   const copy = parseCopy(raw?.copyResult?.copy);
   const product = str(raw?.inputs?.product).trim();
-  if (!product || !copy.title) throw new ImportError("이 파일에는 불러올 제품 콘텐츠가 없습니다.");
+  if (!product || !raw?.copyResult?.copy) throw new ImportError("이 파일에는 불러올 제품 콘텐츠가 없습니다.");
 
   const entries: ImageEntry[] = list(data.images).map((e) => ({ url: str(e?.url), path: str(e?.path), type: str(e?.type) }));
   const known = new Map<string, Promise<string | undefined>>();
@@ -98,6 +98,10 @@ export async function readContentExport(file: File) {
     },
     copyResult: { copy, category: pick(raw.copyResult.category, CATEGORIES, "general"), has_facts: raw.copyResult.has_facts === true },
     thumbnailVariants: variants.length > 0 ? variants : undefined,
+    // The copy before the seller's edits.
+    ...(raw.original?.copy && {
+      original: { copy: parseCopy(raw.original.copy), texts: raw.original.texts ? variants.map((v, i) => str(list(raw.original.texts)[i] ?? v.text)) : undefined },
+    }),
     lost,
   };
 }
