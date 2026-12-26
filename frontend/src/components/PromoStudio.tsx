@@ -39,6 +39,8 @@ async function post(path: string, body: unknown) {
 
 const VARIANTS = 3;
 const MAX_PHOTOS = 10;
+const ADDED_SCENE = 1000;
+const BLANK_SCENE = { duration_sec: 3 };
 
 // Photos stay in the browser. Decoding first rejects formats it cannot show, such as HEIC.
 async function readPhoto(file: File): Promise<Photo | null> {
@@ -115,7 +117,7 @@ function EditToggle({ label, open, onToggle }: { label: string; open: boolean; o
   );
 }
 
-function EditFields({ fields, edit }: { fields: Field[]; edit: Edit }) {
+function EditFields({ fields, edit, resetLabel = "AI 문구로 되돌리기" }: { fields: Field[]; edit: Edit; resetLabel?: string }) {
   const props = (key: string, numeric = false) => ({
     value: edit.text[key],
     onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
@@ -133,7 +135,7 @@ function EditFields({ fields, edit }: { fields: Field[]; edit: Edit }) {
       ))}
       <button type="button" onClick={edit.onReset} disabled={!edit.edited}
         style={{ justifySelf: "start", fontSize: 12, padding: "4px 10px", background: "transparent", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
-        AI 문구로 되돌리기
+        {resetLabel}
       </button>
     </div>
   );
@@ -141,16 +143,23 @@ function EditFields({ fields, edit }: { fields: Field[]; edit: Edit }) {
 
 const seconds = (edit: Edit) => Number(edit.text.duration) || 0;
 
-function Scene({ number, count, edit, onMove }: { number: number; count: number; edit: Edit; onMove: (step: number) => void }) {
-  const [editing, setEditing] = useState(false);
+const smallButton = {
+  fontSize: 12, padding: "4px 10px", whiteSpace: "nowrap", background: "var(--surface-2)", color: "var(--text-secondary)", border: "1px solid var(--border)",
+} as const;
+
+function Scene({ number, count, added, edit, onMove, onAdd, onRemove }: {
+  number: number; count: number; added: boolean; edit: Edit; onMove: (step: number) => void; onAdd: () => void; onRemove: () => void;
+}) {
   const { text } = edit;
+  const empty = !text.text_overlay && !text.narration && !text.description;
+  const [editing, setEditing] = useState(empty);
   return (
     <li style={{ display: "flex", flexWrap: "wrap", gap: 12, padding: "14px 0", borderTop: "1px solid var(--border)", alignItems: "start" }}>
       <div style={{ width: 48, fontSize: 13, ...muted }}>{number}컷<br />{seconds(edit)}초</div>
       {editing ? (
         // Own row at full width, so the fields stay usable on a phone.
         <div style={{ flexBasis: "100%", order: 1 }}>
-          <EditFields edit={edit} fields={[
+          <EditFields edit={edit} resetLabel={added ? "내용 지우기" : undefined} fields={[
             { key: "duration", label: "길이(초)", numeric: true }, { key: "text_overlay", label: "자막" }, { key: "narration", label: "내레이션", rows: 2 }, { key: "description", label: "화면", rows: 2 },
           ]} />
         </div>
@@ -158,16 +167,17 @@ function Scene({ number, count, edit, onMove }: { number: number; count: number;
         <div style={{ flex: "1 1 220px", display: "grid", gap: 4, fontSize: 14, lineHeight: 1.6, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
           <strong style={{ fontSize: 16 }}>{text.text_overlay}</strong>
           {text.narration && <span>{text.narration}</span>}
-          <span style={{ fontSize: 13, ...muted }}>화면: {text.description}</span>
+          {(text.description || empty) && <span style={{ fontSize: 13, ...muted }}>{empty ? "내용 없음" : `화면: ${text.description}`}</span>}
         </div>
       )}
       <div style={{ display: "flex", gap: 6, marginLeft: "auto" }}>
         {[[-1, "↑", "위로"], [1, "↓", "아래로"]].map(([step, icon, label]) => (
           <button key={label} type="button" aria-label={`${number}컷 ${label} 이동`} onClick={() => onMove(Number(step))}
-            disabled={number + Number(step) < 1 || number + Number(step) > count}
-            style={{ fontSize: 12, padding: "4px 10px", background: "var(--surface-2)", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>{icon}</button>
+            disabled={number + Number(step) < 1 || number + Number(step) > count} style={smallButton}>{icon}</button>
         ))}
         <EditToggle label={`${number}컷 수정`} open={editing} onToggle={() => setEditing(!editing)} />
+        <button type="button" aria-label={`${number}컷 아래에 추가`} title="아래에 새 컷 추가" onClick={onAdd} style={smallButton}>+ 추가</button>
+        <button type="button" aria-label={`${number}컷 삭제`} onClick={onRemove} disabled={count === 1} style={smallButton}>삭제</button>
       </div>
     </li>
   );
@@ -276,8 +286,10 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const [photoError, setPhotoError] = useState("");
   const [choices, setChoices] = useState<Record<string, string>>({});
   const [edits, setEdits] = useState<Record<string, Text>>({});
-  // Scene order per script, as indexes into the original scenes.
+  // Scenes per script: indexes into the original scenes, or ids from ADDED_SCENE up for new ones.
   const [orders, setOrders] = useState<Record<number, number[]>>({});
+  const [beforeRemoval, setBeforeRemoval] = useState<Record<number, number[]>>({});
+  const nextScene = useRef(ADDED_SCENE);
   const fileInput = useRef<HTMLInputElement>(null);
   const photosRef = useRef<Photo[]>([]);
   photosRef.current = photos;
@@ -332,7 +344,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     const current = () => run === runId.current;
     const mark = (key: string, value: Status) => setStatus((prev) => ({ ...prev, [key]: value }));
 
-    setTrends(null); setVideos([]); setCarousels([]); setImages({}); setImageJobs([]); setChoices({}); setEdits({}); setOrders({});
+    setTrends(null); setVideos([]); setCarousels([]); setImages({}); setImageJobs([]); setChoices({}); setEdits({}); setOrders({}); setBeforeRemoval({});
     setVideoIdx(0); setImageIdx(0);
     setStatus({ trend: "loading", video: "loading", image: "loading" });
 
@@ -394,7 +406,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const originalScenes: any[] = video?.script.scenes || [];
   const order = orders[videoIdx] || originalScenes.map((_, i) => i);
   const scenes = order.map((id) => {
-    const s = originalScenes[id];
+    const s = originalScenes[id] || BLANK_SCENE;
     return {
       id,
       edit: editOf(`scene-${videoIdx}-${id}`, {
@@ -403,10 +415,18 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     };
   });
   const totalSeconds = Math.round(scenes.reduce((sum, { edit }) => sum + seconds(edit), 0) * 10) / 10;
+  const changeOrder = (next?: number[], undo?: number[]) => {
+    const set = (prev: Record<number, number[]>, value?: number[]) => {
+      const { [videoIdx]: _, ...rest } = prev;
+      return value ? { ...rest, [videoIdx]: value } : rest;
+    };
+    setOrders((prev) => set(prev, next));
+    setBeforeRemoval((prev) => set(prev, undo));
+  };
   const moveScene = (from: number, step: number) => {
     const next = [...order];
     [next[from], next[from + step]] = [next[from + step], next[from]];
-    setOrders((prev) => ({ ...prev, [videoIdx]: next }));
+    changeOrder(next);
   };
   const captions = [
     ...videos.map((v: any) => ({ label: `영상 ${v.variant} · ${VIDEO_TYPES[v.video_type] || v.video_type}`, text: v.caption.caption })),
@@ -500,9 +520,11 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
                       <h2 style={{ margin: 0 }}>{totalSeconds}초 · {scenes.length}컷</h2>
                       <span style={{ display: "flex", gap: 6 }}>
-                        {order.some((id, i) => id !== i) && (
-                          <button type="button" onClick={() => setOrders(({ [videoIdx]: _, ...rest }) => rest)}
-                            style={{ fontSize: 12, padding: "4px 10px", background: "transparent", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>원래 순서로</button>
+                        {beforeRemoval[videoIdx] && (
+                          <button type="button" onClick={() => changeOrder(beforeRemoval[videoIdx])} style={smallButton}>삭제 취소</button>
+                        )}
+                        {(order.length !== originalScenes.length || order.some((id, i) => id !== i)) && (
+                          <button type="button" title="추가한 컷은 빼고, 삭제하거나 옮긴 컷은 되돌립니다" onClick={() => changeOrder()} style={smallButton}>원래 구성으로</button>
                         )}
                         <CopyButton text={scenes.map(({ edit }, i) =>
                           `[${i + 1}컷 ${seconds(edit)}초]\n화면: ${edit.text.description}\n자막: ${edit.text.text_overlay}\n내레이션: ${edit.text.narration || "-"}`).join("\n\n")} />
@@ -510,7 +532,10 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
                     </div>
                     <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>
                       {scenes.map(({ id, edit }, i) => (
-                        <Scene key={`${videoIdx}-${id}`} number={i + 1} count={scenes.length} edit={edit} onMove={(step) => moveScene(i, step)} />
+                        <Scene key={`${videoIdx}-${id}`} number={i + 1} count={scenes.length} added={id >= ADDED_SCENE} edit={edit}
+                          onMove={(step) => moveScene(i, step)}
+                          onAdd={() => changeOrder([...order.slice(0, i + 1), nextScene.current++, ...order.slice(i + 1)])}
+                          onRemove={() => changeOrder(order.filter((other) => other !== id), order)} />
                       ))}
                     </ol>
                   </div>
