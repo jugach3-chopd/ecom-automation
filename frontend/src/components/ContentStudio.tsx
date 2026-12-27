@@ -681,7 +681,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
         </div>
         {loading && (
           <p role="status" style={{ marginTop: 12, fontSize: 13, color: "var(--text-secondary)" }}>
-            {stage} 무료 AI라 2~4분 걸릴 수 있고, 다른 탭을 봐도 계속 만들어집니다.
+            {stage} 다른 탭을 봐도 계속 만들어집니다.
           </p>
         )}
         <AiNotice ai={ai} />
@@ -914,7 +914,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
                 {copyResult.copy.source === "notes" && !copyResult.has_facts
                   ? "제품의 장점이 비어 있어 이 제품을 사야 할 이유가 아직 없습니다. 장점을 입력하거나 판매 전략 탭의 질문에 답하고 다시 만들어 주세요."
                   : copyResult.copy.source === "notes"
-                  ? "AI가 답하지 않아 입력한 장점과 이 제품군의 판매 자료로 썼습니다. 내 제품과 맞는지 확인하고 쓰세요. 나중에 다시 생성하면 AI가 이 제품에 맞게 더 다듬습니다."
+                  ? "입력한 장점과 이 제품군의 판매 자료로 썼습니다. 내 제품과 맞는지 확인하고 쓰세요. 장점과 상품 정보를 더 넣으면 문구가 구체적으로 바뀝니다."
                   : copyResult.copy.source === "template"
                   ? "AI가 답하지 않아 입력한 내용만으로 만들었습니다. 잠시 뒤 다시 생성해 보세요."
                   : !copyResult.has_facts

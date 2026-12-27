@@ -4,7 +4,7 @@ import json
 
 from app.services.ai_text_gen import generate_json
 from app.services.claims import RULES, clean
-from app.services.expert_notes import benefit, josa, notes_for
+from app.services.expert_notes import if_you_are, benefit, josa, notes_for
 from app.services.promo_writer import PromoRequest, _first
 from app.services.strategy import _core, facts_block, strategy_block
 
@@ -62,7 +62,7 @@ def draft_blog(req: PromoRequest) -> dict:
         ) or "[여기에 직접 확인한 제품의 특징을 써 주세요. 자로 잰 크기, 저울로 잰 무게처럼 숫자가 있으면 좋습니다.]"},
         {"title": "오래 쓰는 방법", "body": numbered(notes["howto"])},
         {"title": "많이 묻는 질문", "body": "\n\n".join(f"Q. {q['question']}\nA. {q['answer']}" for q in notes["qa"])},
-        {"title": "마무리", "body": f"정리하면 {', '.join(c['title'] for c in notes['checklist'])}, 이 세 가지만 확인해도 실패할 일이 크게 줄어듭니다. {target['who']}이라면 오늘 쓰고 있는 것부터 한번 살펴보세요.\n\n※ 이 글은 판매자가 직접 작성했습니다."},
+        {"title": "마무리", "body": f"정리하면 {', '.join(c['title'] for c in notes['checklist'])}, 이 세 가지만 확인해도 실패할 일이 크게 줄어듭니다. {if_you_are(target['who'])} 오늘 쓰고 있는 것부터 한번 살펴보세요.\n\n※ 이 제품을 판매하는 쇼핑몰에서 쓴 글입니다."},
     ]
     return {"title": f"{core} 고르는 법, 사기 전에 꼭 볼 {len(notes['checklist'])}가지와 관리법", "sections": sections}
 

@@ -16,6 +16,13 @@ MAX_ATTEMPTS = 3
 
 _pollinations_lock = asyncio.Lock()
 _free_again_at = 0.0
+# A key the service refused (no credit, invalid): name -> (time to try it again, HTTP status).
+_refused: dict[str, tuple[float, int]] = {}
+REFUSED_SECONDS = 600
+
+
+def _usable(name: str, key: str) -> bool:
+    return bool(key) and time.time() >= _refused.get(name, (0, 0))[0]
 
 
 class DailyLimit(Exception):
@@ -25,7 +32,8 @@ class DailyLimit(Exception):
 def ai_status() -> dict:
     """Which service writes, and in how many minutes the free one answers again (0 when it is available)."""
     wait = max(0, _free_again_at - time.time())
-    return {"provider": text_provider(), "wait_minutes": round(wait / 60) if text_provider() == "pollinations" else 0}
+    return {"provider": text_provider(), "wait_minutes": round(wait / 60) if text_provider() == "pollinations" else 0,
+            "key_error": next((status for until, status in _refused.values() if time.time() < until), 0)}
 
 
 def parse_json_object(text: str) -> dict:
@@ -92,47 +100,26 @@ async def _pollinations(prompt: str) -> str:
 
 
 def text_provider() -> str:
-    return "gemini" if settings.gemini_api_key else "openai" if settings.openai_api_key else "pollinations"
+    return ("gemini" if _usable("gemini", settings.gemini_api_key)
+            else "openai" if _usable("openai", settings.openai_api_key) else "pollinations")
 
 
-async def proofread(data: dict, source: str, context: str, validate) -> dict:
-    """Let the small keyless model correct its own Korean once. The larger models do not need it."""
-    if source != "pollinations":
-        return data
-    prompt = f"""당신은 까다로운 한국어 교열 편집자입니다. 아래 JSON은 초안입니다. 같은 구조와 항목 수로 고친 JSON만 출력하세요.
-
-## 사실 (여기 없는 재질, 성능, 효과, 수치가 초안에 있으면 지울 것)
-{context}
-
-## 고치는 방법
-- 뜻이 통하지 않는 비유, 조사나 어미가 틀린 문장, 번역투를 자연스러운 존댓말로 다시 쓸 것.
-- 짧은 문구는 끊긴 문장이 아니라 그대로 광고에 쓸 수 있는 완성된 말로 만들 것.
-- 서로 같은 말을 하는 항목은 하나를 다른 구체적 내용으로 바꿀 것.
-- 괜찮은 문장은 그대로 두고, 길이를 줄이지 말 것. JSON의 키 이름은 바꾸지 말 것.
-
-## 초안
-{json.dumps(data, ensure_ascii=False)}"""
-    try:
-        fixed = parse_json_object(await _pollinations(prompt))
-        validate(fixed, True)
-        return fixed
-    except Exception as exc:
-        logger.warning("proofreading skipped: %s", type(exc).__name__)
-        return data
-
-
-async def generate_json(prompt: str, validate) -> tuple[dict, str] | None:
+async def generate_json(prompt: str, validate, keyless: bool = False) -> tuple[dict, str] | None:
     """Return (validated data, provider), or None when every provider fails.
 
     `validate(data, final)` raises on unusable data; on the final attempt it may
     repair minor problems in place instead.
+
+    `keyless` also allows the free model. Its Korean sales copy reads worse than the
+    hand-written notes and invents features, so it only describes products in English.
     """
     providers = []
-    if settings.gemini_api_key:
+    if _usable("gemini", settings.gemini_api_key):
         providers.append(("gemini", _gemini))
-    if settings.openai_api_key:
+    if _usable("openai", settings.openai_api_key):
         providers.append(("openai", _openai))
-    providers.append(("pollinations", _pollinations))
+    if keyless:
+        providers.append(("pollinations", _pollinations))
 
     for name, call in providers:
         feedback = ""
@@ -150,4 +137,7 @@ async def generate_json(prompt: str, validate) -> tuple[dict, str] | None:
                 # Identical prompts return a cached identical answer, so say what was wrong.
                 feedback = f"\n\n이전 답변의 문제: {str(detail)[:200]}. 이 문제를 고쳐 처음부터 다시 작성하세요."
                 logger.warning("text generation via %s failed (attempt %d): %s", name, attempt + 1, detail)
+                if name != "pollinations" and detail in (400, 401, 402, 403):
+                    _refused[name] = (time.time() + REFUSED_SECONDS, detail)  # another try gets the same answer
+                    break
     return None

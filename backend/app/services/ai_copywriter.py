@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass, field
 
 from app.services import product_identity
-from app.services.ai_text_gen import generate_json, proofread
+from app.services.ai_text_gen import generate_json
 from app.services.claims import RULES, clean
 from app.services.expert_notes import benefit, headline, josa, notes_block, notes_for
 from app.services.strategy import facts_block, strategy_block
@@ -192,6 +192,5 @@ async def generate_copy(req: CopyRequest) -> dict:
     if not result:
         return _assemble(req, _basic_copy(req), "notes")
     data, source = result
-    draft = {k: v for k, v in data.items() if k not in ("subject", "category")}
-    data = await proofread(draft, source, facts_block(req.product_name, req.usps, req.specs, req.price), lambda d, final: _validate(d, req, False, final))
+    data = {k: v for k, v in data.items() if k not in ("subject", "category")}
     return _assemble(req, _fill(data, req), source)

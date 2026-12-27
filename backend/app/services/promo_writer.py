@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 from app.services.ai_text_gen import generate_json
 from app.services.claims import RULES, clean
-from app.services.expert_notes import benefit, josa, notes_for
+from app.services.expert_notes import if_you_are, benefit, josa, notes_for
 from app.services.product_identity import describe_product
 from app.services.strategy import _core, facts_block, plan_from_notes, strategy_block
 
@@ -59,7 +59,7 @@ def _points(req: PromoRequest) -> list[dict]:
 
 def _closing(req: PromoRequest) -> str:
     price = f" 가격은 {req.price:,}원입니다." if req.price else ""
-    return f"{req.plan['target']['who']}이라면 상세페이지에서 내게 맞는지 확인해 보세요.{price}"
+    return f"{if_you_are(req.plan['target']['who'])} 상세페이지에서 내게 맞는지 확인해 보세요.{price}"
 
 
 def draft_video(req: PromoRequest, index: int) -> tuple[str, list[dict], str]:

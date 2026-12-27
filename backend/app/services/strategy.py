@@ -144,7 +144,7 @@ def plan_from_notes(name: str, usps: list[str], specs: dict[str, str], searches:
         ],
         "keywords": list(dict.fromkeys(plain))[:10],
         # A question the seller has already answered is not asked again.
-        "questions": [q for q in notes["questions"] if not any(q["label"][:2] in k or k in q["label"] for k in specs)],
+        "questions": [q for q in notes["questions"] if q["label"].replace(" ", "") not in {k.replace(" ", "") for k in specs}],
     }
 
 

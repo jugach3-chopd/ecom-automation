@@ -5,12 +5,11 @@ const muted = { color: "var(--text-secondary)" };
 /** Says why the writing may be plain, and what would make it better. */
 export function AiNotice({ ai }: { ai: any }) {
   if (!ai || ai.provider !== "pollinations") return null;
-  const wait = ai.wait_minutes > 90 ? `약 ${Math.round(ai.wait_minutes / 60)}시간` : `약 ${ai.wait_minutes}분`;
   return (
     <p role="status" style={{ margin: "12px 0 0", padding: "10px 14px", fontSize: 13, lineHeight: 1.7, background: "var(--surface-2)", borderRadius: 8 }}>
-      {ai.wait_minutes > 0
-        ? `무료 AI의 하루 사용량이 끝났습니다. ${wait} 뒤에 다시 쓸 수 있고, 그동안은 제품군별 판매 자료로 만듭니다. `
-        : "지금은 성능이 낮은 무료 AI로 쓰고 있어 문장이 어색할 수 있습니다. "}
+      지금은 제품군별 판매 자료에 입력한 장점을 합쳐 씁니다. 키 없이 쓰는 무료 AI는 문장이 어색하고 없는 기능을 지어내서 문구에는 쓰지 않습니다.{" "}
+      {ai.key_error === 402 ? "저장된 AI 키는 결제용 프로젝트의 잔액이 없어 거절됐습니다. 무료 등급 프로젝트에서 만든 키로 바꿔 주세요. "
+        : ai.key_error ? "저장된 AI 키가 거절됐습니다. 키를 빠짐없이 복사했는지 확인해 주세요. " : ""}
       Google AI Studio에서 무료 Gemini 키를 받아 backend 폴더의 .env 파일에 GEMINI_API_KEY=키 형태로 넣고 서버를 다시 켜면 더 좋은 AI가 씁니다.
     </p>
   );
@@ -21,7 +20,7 @@ export default function StrategyPanel({ strategy, busy, answered, onAnswer }: {
 }) {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const { plan, searches } = strategy;
-  const questions = plan.questions.filter((q: any) => !answered.includes(`${q.label}:`));
+  const questions = plan.questions.filter((q: any) => !answered.split("\n").some((line) => line.split(/[:：]/)[0].trim() === q.label));
   const lines = questions.filter((q: any) => answers[q.label]?.trim())
     .map((q: any) => `${q.label}: ${answers[q.label].trim().replace(/\s+/g, " ")}`).join("\n");
 
