@@ -5,6 +5,7 @@ import logging
 import httpx
 from fastapi import APIRouter, HTTPException
 
+from app.services import local_ai, promo_video
 from app.services.promo_analysis import PLATFORM_BEST_PRACTICES, run_promo_analysis
 from app.services.promo_writer import VARIANT_COUNT, PromoRequest, write_carousel, write_video
 from app.services.trend_collector import collect_trends
@@ -98,3 +99,22 @@ async def generate_videos(data: dict):
 async def generate_images(data: dict):
     """Write one image carousel variant."""
     return await write_carousel(promo_request(data), _variant_index(data))
+
+
+@router.post("/video/render")
+async def render_video(data: dict):
+    """Start making a real video from a script. Ask GET /video/render/{id} for its progress."""
+    if not (local_ai.images_available() and local_ai.video_available()):
+        raise HTTPException(503, "이 컴퓨터에 영상을 만드는 AI(ComfyUI)가 없습니다")
+    try:
+        return promo_video.start(promo_request(data).product_name, list(data.get("scenes") or []), str(data.get("reference") or ""))
+    except (ValueError, AttributeError) as exc:
+        raise HTTPException(422, "영상으로 만들 대본이나 제품 이미지가 없습니다") from exc
+
+
+@router.get("/video/render/{job_id}")
+async def render_progress(job_id: str):
+    job = promo_video.status(job_id)
+    if not job:
+        raise HTTPException(404, "만들던 영상을 찾을 수 없습니다")
+    return job

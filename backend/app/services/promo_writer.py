@@ -11,12 +11,13 @@ from dataclasses import dataclass, field
 from app.services.ai_text_gen import generate_json
 from app.services.claims import RULES, clean
 from app.services.expert_notes import if_you_are, benefit, josa, notes_for
-from app.services.product_identity import describe_product
+from app.services.product_identity import describe_product, use_scene
 from app.services.strategy import _core, facts_block, plan_from_notes, strategy_block
 
 VARIANT_COUNT = 3
 ASPECT = {"aspect": "9:16", "resolution": (1080, 1920)}
 IMAGE_ROLES = ("hero", "lifestyle", "detail")
+KEEP = "The product keeps its exact shape, color, material and proportions. Realistic photo, no text, no logo."
 IMAGE_STYLE = {
     "hero": "commercial product photo, clean studio background, soft light, sharp focus",
     "lifestyle": "natural light lifestyle photo, realistic, shallow depth of field",
@@ -201,15 +202,17 @@ async def write_video(req: PromoRequest, index: int) -> dict:
     }
 
 
-async def _image_subjects(name: str) -> dict[str, str]:
+async def _image_jobs(name: str) -> list[dict]:
+    """One picture per role. `edit_prompt` redraws the product of the hero picture, so that all three show the same one."""
     product = (await describe_product(name))[0]
     if not product:
-        return {}
-    return {
-        "hero": f"{product}, whole product clearly visible",
-        "lifestyle": f"person using {product} in everyday life",
-        "detail": f"{product}, close-up of material and finish",
+        return []
+    scenes = {
+        "hero": (f"{product}, whole product clearly visible", ""),
+        "lifestyle": (f"person using {product} in everyday life", f"{use_scene(product)} Natural daylight. {KEEP}"),
+        "detail": (f"{product}, close-up of material and finish", f"Close-up of the product from image 1 ({product}) showing its material and finish, soft side light. {KEEP}"),
     }
+    return [{"role": r, "prompt": f"{scenes[r][0]}, {IMAGE_STYLE[r]}, no text, no logo", "edit_prompt": scenes[r][1]} for r in IMAGE_ROLES]
 
 
 async def write_carousel(req: PromoRequest, index: int) -> dict:
@@ -223,7 +226,7 @@ async def write_carousel(req: PromoRequest, index: int) -> dict:
         ai, source = result
         items, caption, tags = ai["items"], ai["caption"], ai["hashtags"]
     template, title = CAROUSELS[index]
-    subjects = await _image_subjects(req.product_name) if index == 0 else {}
+    images = await _image_jobs(req.product_name) if index == 0 else []
     return {
         "variant": "ABC"[index], "template": template, "template_name": title, "source": source,
         "slides": [
@@ -232,5 +235,5 @@ async def write_carousel(req: PromoRequest, index: int) -> dict:
         ],
         "slide_count": len(drafts),
         "caption": _caption(req, caption, tags),
-        "images": [{"role": r, "prompt": f"{subjects[r]}, {IMAGE_STYLE[r]}"} for r in IMAGE_ROLES if r in subjects],
+        "images": images,
     }

@@ -9,7 +9,7 @@ CATEGORIES = ("electronics", "fashion", "food", "beauty", "home", "general")
 # Korean noun -> English description. Only the noun the name ends with is trusted, see `lookup`.
 NOUNS: dict[str, dict[str, str]] = {
     "electronics": {
-        "이어폰": "pair of wireless earbuds next to an open charging case",
+        "이어폰": "one pair of matte graphite gray wireless in-ear earbuds, round stemless design with silicone ear tips, both seated inside their open pebble-shaped charging case with a plain smooth empty lid, nothing outside the case",
         "헤드폰": "over-ear headphones", "헤드셋": "over-ear headset with microphone",
         "스피커": "portable bluetooth speaker", "충전기": "USB-C wall charger with cable",
         "보조배터리": "slim portable power bank", "케이블": "coiled USB-C charging cable",
@@ -80,6 +80,39 @@ NOUNS: dict[str, dict[str, str]] = {
         "공기청정기필터": "replacement air purifier filter", "마스크": "face mask",
     },
 }
+
+# What people do with it, for pictures of the product in use. The first word found in the description decides.
+USES = {
+    "earbud": "wearing one earbud from image 1 in the ear, side view close-up of the head, on a city street",
+    "headphone": "wearing the headphones from image 1 at a desk", "headset": "wearing the headset from image 1 at a desk",
+    "tumbler": "holding the tumbler from image 1 in one hand on the way to work", "bottle": "holding the bottle from image 1 in one hand",
+    "mug": "holding the mug from image 1 at a table", "chair": "sitting relaxed in the chair from image 1, whole chair visible",
+    "backpack": "wearing the backpack from image 1, seen from behind at an angle", "bag": "carrying the bag from image 1 on the shoulder",
+    "cream": "sitting at a bright vanity table with the jar from image 1 in one hand", "serum": "holding the bottle from image 1 in a bright bathroom",
+    "pet food": "placing the bowl from image 1 on the floor for a pet", "cat food": "placing the bowl from image 1 on the floor in front of a cat",
+    "dog food": "placing the bowl from image 1 on the floor in front of a dog", "shirt": "wearing the shirt from image 1",
+    "sneakers": "wearing the sneakers from image 1, legs and shoes close-up while walking", "screen protector": "holding the smartphone from image 1 in one hand",
+}
+
+
+PLACES = {
+    "camping": "at a campsite by a lake in the forest", "tent": "at a campsite by a lake in the forest", "sleeping bag": "inside a tent at a campsite",
+    "bicycle": "on a riverside bike path", "umbrella": "on a rainy city street", "shoes": "by the front door of a home", "sneakers": "on a park running path",
+    "cream": "on a bathroom vanity shelf", "serum": "on a bathroom vanity shelf", "shampoo": "in a bright shower", "toner": "on a bathroom vanity shelf",
+    "pan": "on a kitchen stove", "pot with lid": "on a kitchen stove", "knife": "on a kitchen counter", "cutting board": "on a kitchen counter",
+}
+
+
+def place_scene(subject: str) -> str:
+    """Where the product is normally found, for pictures without people."""
+    return next((text for word, text in PLACES.items() if re.search(rf"\b{word}\b", subject.lower())), "in the place where people usually keep or use it")
+
+
+def use_scene(subject: str) -> str:
+    """Prompt text for a person using the product of image 1."""
+    use = next((text for word, text in USES.items() if word in subject.lower()), f"using the product from image 1 ({subject}) in its normal everyday way")
+    return f"A Korean person in their early 30s {use}. The product is clearly visible."
+
 
 _EN = {noun: (en, cat) for cat, nouns in NOUNS.items() for noun, en in nouns.items()}
 _BY_LENGTH = sorted(_EN, key=len, reverse=True)

@@ -7,7 +7,7 @@ import { ImportError } from "@/lib/importFiles";
 import { resultFor } from "@/lib/contentResult";
 import {
   ADDED_SCENE, blankResult, MAX_PHOTOS, readExport, restoreFiles,
-  type ImageFiles, type ImageJob, type ImageState, type Result, type SavedPhoto, type Status, type Text,
+  type Film, type ImageFiles, type ImageJob, type ImageState, type Result, type SavedPhoto, type Status, type Text,
 } from "@/lib/promoResult";
 
 interface PromoStudioProps {
@@ -52,6 +52,20 @@ const OLD_STATE_KEY = "promo-state-v1";
 const OLD_PHOTOS_KEY = "promo-photos-v1";
 
 type SavedItem = { id: string; name: string; createdAt: number };
+
+/** A picture the server can use: its own address, or the file itself for photos that stay in the browser. */
+async function pictureForServer(url: string): Promise<string> {
+  if (!url.startsWith("blob:")) return url;
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const scale = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(img.naturalWidth * scale);
+  canvas.height = Math.round(img.naturalHeight * scale);
+  canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.92);
+}
 
 const newId = () => `${Date.now()}-${Math.random()}`;
 
@@ -176,6 +190,42 @@ function EditFields({ fields, edit, resetLabel = "AI 문구로 되돌리기" }: 
         style={{ justifySelf: "start", fontSize: 12, padding: "4px 10px", background: "transparent", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
         {resetLabel}
       </button>
+    </div>
+  );
+}
+
+function FilmCard({ film, stale, ready, fileName, onMake }: { film?: Film; stale: boolean; ready: boolean; fileName: string; onMake: () => void }) {
+  const running = film?.status === "running";
+  return (
+    <div className="card" style={{ marginBottom: 16 }}>
+      <div style={{ display: "flex", gap: 24, flexWrap: "wrap", alignItems: "start" }}>
+        {film?.url && (
+          <video key={film.url} src={film.url} controls playsInline preload="metadata" aria-label="만든 홍보 영상"
+            style={{ width: 270, maxWidth: "100%", aspectRatio: "9/16", borderRadius: 12, background: "#000" }} />
+        )}
+        <div style={{ flex: "1 1 260px", display: "grid", gap: 12, justifyItems: "start", fontSize: 14, lineHeight: 1.7 }}>
+          <h2 style={{ margin: 0 }}>실제 영상</h2>
+          {running && (
+            <div role="status" style={{ width: "100%" }}>
+              {film.step || "준비 중"}
+              <progress max={film.total || 1} value={film.done || 0} style={{ display: "block", width: "100%", marginTop: 6 }} />
+              <span style={{ fontSize: 13, ...muted }}>
+                {film.url ? "먼저 볼 수 있는 영상입니다. 장면이 실제로 움직이는 영상으로 곧 바뀝니다." : "1분쯤 뒤에 먼저 볼 수 있는 영상이 나오고, 움직이는 영상은 10분 안팎 걸립니다. 다른 탭을 봐도 계속 만들어집니다."}
+              </span>
+            </div>
+          )}
+          {film?.status === "error" && <p role="alert" style={{ margin: 0 }}>{film.step || "영상을 만들지 못했습니다."} 다시 만들면 이미 만든 장면은 그대로 씁니다.</p>}
+          {film?.status === "done" && (
+            <span style={muted}>{stale ? "대본이 바뀌었습니다. 다시 만들면 바뀐 자막과 음성이 들어갑니다. 장면은 그대로 써서 1분 안에 끝납니다." : "세로 1080×1920 MP4이고 자막과 한국어 음성이 들어 있습니다."}</span>
+          )}
+          {!film && <span style={muted}>{ready ? "아래 대본으로 자막과 한국어 음성이 들어간 세로 영상을 만듭니다." : "대표 이미지가 완성되면 만들 수 있습니다."}</span>}
+          <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {film?.url && film.status === "done" && <a href={film.url} download={fileName} className="button-link" style={{ fontSize: 14, padding: "10px 18px", borderRadius: 8, background: "var(--accent)", color: "#fff", textDecoration: "none" }}>MP4 저장</a>}
+            {!running && <button type="button" onClick={onMake} disabled={!ready} style={film?.status === "done" && !stale ? { ...smallButton, fontSize: 14, padding: "10px 18px" } : { fontSize: 14, padding: "10px 18px" }}>{film ? "다시 만들기" : "영상 만들기"}</button>}
+          </span>
+          <span style={{ fontSize: 12, ...muted }}>화면의 사람과 장면은 AI가 만든 것이라 영상에 &quot;AI로 만든 영상&quot;이라고 표시됩니다. 실제 성능을 보여 주는 장면은 직접 찍은 영상으로 바꿔 주세요.</span>
+        </div>
+      </div>
     </div>
   );
 }
@@ -328,6 +378,9 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const [resultId, setResultId] = useState("");
   const [createdAt, setCreatedAt] = useState(0);
   const [items, setItems] = useState<SavedItem[]>([]);
+  const resultIdRef = useRef("");
+  resultIdRef.current = resultId;
+  const filmWanted = useRef("");
   const mounted = useRef(false);
   const [exportState, setExportState] = useState("");
   const [importing, setImporting] = useState(false);
@@ -344,6 +397,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const [orders, setOrders] = useState<Record<number, number[]>>({});
   const [beforeRemoval, setBeforeRemoval] = useState<Record<number, number[]>>({});
   const nextScene = useRef(ADDED_SCENE);
+  const [films, setFilms] = useState<Record<number, Film>>({});
   const fileInput = useRef<HTMLInputElement>(null);
   const photosRef = useRef<Photo[]>([]);
   photosRef.current = photos;
@@ -369,7 +423,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     setProduct(result.resultName || result.product); setPlatform(result.platform); setUsps(result.usps); setPrice(result.price); setSection(result.section);
     setTrends(result.trends); setVideos(result.videos); setCarousels(result.carousels); setImageJobs(result.imageJobs);
     setVideoIdx(result.videoIdx); setImageIdx(result.imageIdx); setResultName(result.resultName);
-    setChoices(result.choices); setEdits(result.edits); setOrders(result.orders); setBeforeRemoval(result.beforeRemoval);
+    setChoices(result.choices); setEdits(result.edits); setOrders(result.orders); setBeforeRemoval(result.beforeRemoval); setFilms(result.films || {});
     nextScene.current = result.nextScene;
 
     // Requests do not survive leaving the page, so nothing restored can still be loading.
@@ -444,7 +498,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
 
   const currentResult = (): Result => ({
     createdAt, product, platform, usps, price, section, trends, videos, carousels, imageJobs, images, status,
-    videoIdx, imageIdx, resultName, interrupted, choices, edits, orders, beforeRemoval, nextScene: nextScene.current,
+    videoIdx, imageIdx, resultName, interrupted, choices, edits, orders, beforeRemoval, nextScene: nextScene.current, films,
   });
 
   // An untouched blank form is not worth keeping.
@@ -461,7 +515,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     });
     (worthSaving ? save(RESULT_KEY + resultId, currentResult()) : remove(...keysOf(resultId))).catch(() => setSaveFailed(true));
   }, [restored, worthSaving, resultId, createdAt, product, platform, usps, price, section, trends, videos, carousels, imageJobs, images, status,
-    videoIdx, imageIdx, resultName, interrupted, choices, edits, orders, beforeRemoval]);
+    videoIdx, imageIdx, resultName, interrupted, choices, edits, orders, beforeRemoval, films]);
 
   useEffect(() => {
     if (!restored) return;
@@ -495,14 +549,27 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     URL.revokeObjectURL(photo.url);
   };
 
-  const renderImages = async (jobs: ImageJob[], name: string) => {
+  const renderImages = async (jobs: ImageJob[], name: string, hero = "") => {
     const run = runId.current;
     setImages((prev) => ({ ...prev, ...Object.fromEntries(jobs.map((j) => [j.role, { status: "loading" as Status }])) }));
+    // Every picture shows the product of the first one, or of the seller's photo.
+    let reference = photosRef.current[0] ? await pictureForServer(photosRef.current[0].url).catch(() => "") : "";
+    if (!reference && !jobs.some((j) => j.role === "hero")) reference = images.hero?.url || "";
     for (const job of jobs) {
       let result: ImageState = { status: "error" };
       try {
-        const img = await post("/content/image/generate", { prompt: job.prompt, width: 1024, height: 1024, product_name: name });
-        if (img.url) result = { status: "done", url: img.url };
+        if (job.role === "hero" && !reference && hero) {
+          result = { status: "done", url: hero };
+          reference = hero;
+          if (run !== runId.current) return;
+          setImages((prev) => ({ ...prev, [job.role]: result }));
+          continue;
+        }
+        const img = await post("/content/image/generate", { prompt: job.prompt, edit_prompt: job.edit_prompt, reference, width: 1024, height: 1024, product_name: name });
+        if (img.url) {
+          result = { status: "done", url: img.url };
+          reference ||= img.url;
+        }
       } catch {}
       if (run !== runId.current) return;
       setImages((prev) => ({ ...prev, [job.role]: result }));
@@ -519,14 +586,16 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     const run = ++runId.current;
     setResultName(name); setInterrupted(false);
     // Keep the finished result and put the new one beside it.
+    filmWanted.current = resultId;
     if (started) {
-      setResultId(newId());
+      filmWanted.current = newId();
+      setResultId(filmWanted.current);
       setCreatedAt(Date.now());
     }
     const current = () => run === runId.current;
     const mark = (key: string, value: Status) => setStatus((prev) => ({ ...prev, [key]: value }));
 
-    setTrends(null); setVideos([]); setCarousels([]); setImages({}); setImageFiles({}); setImageJobs([]); setChoices({}); setEdits({}); setOrders({}); setBeforeRemoval({});
+    setTrends(null); setVideos([]); setCarousels([]); setImages({}); setImageFiles({}); setImageJobs([]); setChoices({}); setEdits({}); setOrders({}); setBeforeRemoval({}); setFilms({});
     setVideoIdx(0); setImageIdx(0);
     setStatus({ trend: "loading", video: "loading", image: "loading" });
 
@@ -574,7 +643,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
         if (data.images.length) {
           setImageJobs(data.images);
           // Own photos replace AI images, which are slow and only approximate the product.
-          if (photosRef.current.length === 0) renderImages(data.images, name);
+          if (photosRef.current.length === 0) renderImages(data.images, name, content?.thumbnailVariants?.find((v: any) => v.generated_image?.url)?.generated_image.url);
         }
       } catch {}
       if (!current()) return;
@@ -609,6 +678,55 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const originalScenes: any[] = video?.script.scenes || [];
   const scenes = scenesOf(videoIdx);
   const order = scenes.map(({ id }) => id);
+
+  const filmScript = (index: number) => JSON.stringify(scenesOf(index).map(({ edit }) => [edit.text.duration, edit.text.text_overlay, edit.text.narration]));
+  const filmPicture = photos[0]?.url || images.hero?.url;
+  const setFilm = (id: string, index: number, change: Film) => {
+    if (resultIdRef.current === id) setFilms((prev) => ({ ...prev, [index]: { ...prev[index], ...change } }));
+  };
+  const makeFilm = async (index: number) => {
+    if (!filmPicture || !scenesOf(index).length) return;
+    const id = resultId;
+    const script = filmScript(index);
+    setFilms((prev) => ({ ...prev, [index]: { status: "running", step: "준비 중", url: prev[index]?.url, script } }));
+    try {
+      const job = await post("/promotion/video/render", {
+        product_name: resultName || product, reference: await pictureForServer(filmPicture),
+        scenes: scenesOf(index).map(({ edit }) => ({ duration: seconds(edit), text: edit.text.text_overlay, narration: edit.text.narration })),
+      });
+      setFilm(id, index, { status: "running", job: job.id });
+    } catch (error) {
+      setFilm(id, index, { status: "error", job: undefined, step: String(error).includes("503") ? "이 컴퓨터에 영상을 만드는 AI가 없습니다." : "영상을 만들지 못했습니다. 서버가 켜져 있는지 확인해 주세요." });
+    }
+  };
+
+  // The server keeps working after a refresh, so ask it about every unfinished video.
+  const runningFilms = Object.entries(films).filter(([, film]) => film.status === "running" && film.job).map(([index, film]) => `${index}:${film.job}`).join(",");
+  useEffect(() => {
+    if (!runningFilms) return;
+    const id = resultId;
+    const timer = setInterval(() => runningFilms.split(",").forEach(async (entry) => {
+      const [index, job] = entry.split(":");
+      const res = await fetch(`/api/v1/promotion/video/render/${job}`).catch(() => null);
+      if (res?.status === 404) return setFilm(id, Number(index), { status: "error", job: undefined, step: "서버가 다시 켜져서 만들던 영상이 멈췄습니다." });
+      if (!res?.ok) return;
+      const now = await res.json();
+      setFilm(id, Number(index), {
+        status: now.status, done: now.done, total: now.total, ...(now.url && { url: now.url }),
+        step: now.status === "error" ? "영상을 만들지 못했습니다." : now.step, job: now.status === "running" ? job : undefined,
+      });
+    }), 3000);
+    return () => clearInterval(timer);
+  }, [runningFilms, resultId]);
+
+  // The first script becomes a video by itself as soon as there is a picture of the product.
+  const autoFilm = restored && !busy && status.video === "done" && videos.length > 0 && !!filmPicture
+    && !Object.values(images).some((i) => i.status === "loading") && Object.keys(films).length === 0 && filmWanted.current === resultId;
+  useEffect(() => {
+    if (!autoFilm) return;
+    filmWanted.current = "";
+    makeFilm(0);
+  }, [autoFilm]);
 
   const slidesOf = (index: number) => (carousels[index]?.slides || []).map((slide: any, i: number) => {
     const key = `${index}-${slide.slide_number}`;
@@ -653,6 +771,12 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
       addText("캐러셀 문구.txt", carousels.map((v, i) => `■ 캐러셀 ${v.variant} · ${v.template_name}\n\n${
         slidesOf(i).map(({ slide, edit }: any) => `[${slide.slide_number}장]\n${edit.text.headline}\n${edit.text.body}`).join("\n\n")}`));
 
+      for (const [index, film] of Object.entries(films)) {
+        if (film.status !== "done" || !film.url) continue;
+        const data = await fetch(film.url).then((res) => (res.ok ? res.arrayBuffer() : null), () => null);
+        if (data) files[`영상 ${videos[Number(index)]?.variant}.mp4`] = new Uint8Array(data);
+      }
+
       Object.assign(files, await restoreFiles(currentResult(), photos));
 
       await document.fonts.ready;
@@ -683,6 +807,10 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
         const found = await fetch(image.url!, { method: "HEAD" }).then((res) => res.ok, () => false);
         if (!found) result.images[role] = { status: "error" };
       }));
+      await Promise.all(Object.entries(result.films).map(async ([index, film]) => {
+        const found = await fetch(film.url!, { method: "HEAD" }).then((res) => res.ok, () => false);
+        if (!found) delete result.films[Number(index)];
+      }));
       if (mounted.current) show(newId(), result, imported, files);
     } catch (error) {
       if (!(error instanceof ImportError)) console.error("import failed", error);
@@ -697,7 +825,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
       <div style={{ marginBottom: 20 }}>
         <h2 style={{ fontSize: 20, marginBottom: 4, fontWeight: 700 }}>홍보 콘텐츠 생성</h2>
         <p style={{ fontSize: 13, margin: 0, ...muted }}>
-          제품 콘텐츠의 판매 전략과 조회수가 높은 실제 영상을 바탕으로 영상 대본, 이미지 캐러셀, 캡션을 만듭니다. 세 가지는 서로 다른 방향이라 반응을 비교할 수 있습니다.
+          제품 콘텐츠의 판매 전략과 조회수가 높은 실제 영상을 바탕으로 실제 영상과 대본, 이미지 캐러셀, 캡션을 만듭니다. 세 가지는 서로 다른 방향이라 반응을 비교할 수 있습니다.
         </p>
       </div>
 
@@ -773,7 +901,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
             <input ref={fileInput} type="file" accept="image/*" multiple aria-label="제품 사진 파일"
               style={{ position: "absolute", width: 0, height: 0, opacity: 0 }} tabIndex={-1}
               onChange={(e) => { addPhotos(Array.from(e.target.files || [])); e.target.value = ""; }} />
-            <span style={muted}>캐러셀에 AI 이미지 대신 들어갑니다. 최대 {MAX_PHOTOS}장, 가운데를 기준으로 정사각형으로 잘립니다.</span>
+            <span style={muted}>캐러셀에 AI 이미지 대신 들어가고, 첫 사진의 제품으로 영상을 만듭니다. 최대 {MAX_PHOTOS}장, 가운데를 기준으로 정사각형으로 잘립니다.</span>
           </div>
           {photoError && <p role="alert" style={{ margin: "8px 0 0" }}>{photoError}</p>}
           {photos.length > 0 && (
@@ -807,7 +935,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
             </p>
           )}
           <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 20, borderBottom: "1px solid var(--border)", paddingBottom: 8 }}>
-            {[["video", "영상 대본"], ["image", "이미지 캐러셀"], ["trend", "트렌드 분석"], ["caption", "캡션/해시태그"]].map(([key, label]) => (
+            {[["video", "영상"], ["image", "이미지 캐러셀"], ["trend", "트렌드 분석"], ["caption", "캡션/해시태그"]].map(([key, label]) => (
               <button key={key} onClick={() => setSection(key)} style={{
                 background: section === key ? "var(--accent)" : "transparent",
                 color: section === key ? "#fff" : "var(--text-secondary)",
@@ -826,6 +954,8 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
                     <VariantTabs labels={videos.map((v: any) => `${v.variant} · ${VIDEO_TYPES[v.video_type] || v.video_type}`)} selected={videoIdx} onSelect={setVideoIdx} />
                     <SourceBadge source={video.source} />
                   </div>
+                  <FilmCard film={films[videoIdx]} stale={!!films[videoIdx]?.script && films[videoIdx].script !== filmScript(videoIdx)} ready={!!filmPicture && restored}
+                    fileName={`${safeName(resultName)}_영상_${video.variant}.mp4`} onMake={() => makeFilm(videoIdx)} />
                   <div className="card">
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
                       <h2 style={{ margin: 0 }}>{totalOf(scenes)}초 · {scenes.length}컷</h2>
@@ -865,7 +995,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
                   </div>
                   {Object.values(images).some((i) => i.status === "loading") && (
                     <p role="status" style={{ fontSize: 13, margin: "0 0 12px", ...muted }}>
-                      AI 이미지 {Object.values(images).filter((i) => i.status !== "loading").length}/{Object.keys(images).length}장 완료. 무료 한도 때문에 장당 약 50초 걸립니다.
+                      AI 이미지 {Object.values(images).filter((i) => i.status !== "loading").length}/{Object.keys(images).length}장 완료. 장당 10초에서 1분쯤 걸립니다.
                     </p>
                   )}
                   {missingImages.length > 0 && !Object.values(images).some((i) => i.status === "loading") && (

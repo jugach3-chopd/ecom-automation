@@ -87,6 +87,8 @@ async def generate_single_image(data: dict):
         category=data.get("category", "electronics"),
         product_name=data.get("product_name", ""),
         variant=data.get("variant", 0),
+        edit_prompt=str(data.get("edit_prompt") or ""),
+        reference=str(data.get("reference") or ""),
     )
     return result
 

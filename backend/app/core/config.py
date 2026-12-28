@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-flash-latest"
     openai_api_key: str = ""
     openai_text_model: str = "gpt-4o-mini"
+    # Optional ComfyUI install that draws pictures and video clips on this computer.
+    comfyui_dir: str = "C:/AI/ComfyUI"
+    comfyui_url: str = "http://127.0.0.1:8188"
     youtube_api_key: str = ""
     hf_api_token: str = ""
     stability_api_key: str = ""

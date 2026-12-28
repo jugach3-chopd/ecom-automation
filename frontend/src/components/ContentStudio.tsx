@@ -79,7 +79,7 @@ function ThumbnailArt({ variant: v, name, square }: { variant: any; name: string
       )}
       {!image && (
         <div style={{ position: "absolute", inset: "0 20px 90px", display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", color: "#fff", fontSize: 13, lineHeight: 1.6 }}>
-          {v.generated_image?.failed ? "이미지를 만들지 못했습니다. 제품 사진을 올리면 그 사진으로 만듭니다." : "AI 이미지를 만드는 중입니다 (장당 약 1분)"}
+          {v.generated_image?.failed ? "이미지를 만들지 못했습니다. 제품 사진을 올리면 그 사진으로 만듭니다." : "AI 이미지를 만드는 중입니다"}
         </div>
       )}
       {v.text && (
@@ -508,18 +508,22 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
       if (photos.length) return;
       const addToDetail = () => buildDetail(id).catch(() => {});
       if (latest().thumbnailVariants.filter((v: any) => v.generated_image?.url).length > (latest().detailImages || 0)) await addToDetail();
-      await Promise.all(latest().thumbnailVariants.map(async (v: any, i: number) => {
-        if (v.generated_image) return;
+      // One after another: the later pictures show the product of the first one.
+      for (const [i, v] of latest().thumbnailVariants.entries()) {
+        if (v.generated_image) continue;
         let image: any = { failed: true };
         try {
           if (v.prompt) {
-            const made = await post("/image/generate", { prompt: v.prompt, width: v.dimensions[0], height: v.dimensions[1], product_name: saved.product });
+            const reference = latest().thumbnailVariants.find((other: any) => other.generated_image?.url)?.generated_image.url || "";
+            const made = await post("/image/generate", {
+              prompt: v.prompt, edit_prompt: v.edit_prompt, reference, width: v.dimensions[0], height: v.dimensions[1], product_name: saved.product,
+            });
             if (made.url) image = { url: made.url };
           }
         } catch { /* shown as failed */ }
         patch(id, { thumbnailVariants: latest().thumbnailVariants.map((pv: any, pi: number) => (pi === i ? { ...pv, generated_image: image } : pv)) });
         if (image.url) await addToDetail();
-      }));
+      }
     };
 
     try {

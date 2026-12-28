@@ -1,5 +1,6 @@
 """Multi-provider AI image generation service.
 
+0. The AI on this computer (see local_ai), when it is installed
 Priority order (tries free first):
 1. Pollinations.ai — completely free, no API key needed
 2. Hugging Face Inference API — free tier
@@ -10,7 +11,10 @@ Falls back to SVG product renderer if all fail.
 """
 
 import asyncio
+import base64
+import binascii
 import hashlib
+import io
 import logging
 import re
 import time
@@ -18,8 +22,10 @@ import urllib.parse
 from pathlib import Path
 
 import httpx
+from PIL import Image
 
 from app.core.config import settings
+from app.services import local_ai
 from app.services.product_renderer import render_product_svg
 
 logger = logging.getLogger(__name__)
@@ -44,6 +50,26 @@ def _cached_path(key: str) -> Path | None:
         p = GENERATED_DIR / f"{key}{ext}"
         if p.exists():
             return p
+    return None
+
+
+MAX_REFERENCE = 20_000_000
+UPLOAD_DIR = GENERATED_DIR.parent / "uploads" / "products"
+
+
+def read_reference(source: str) -> bytes | None:
+    """The picture behind a /generated or upload address, or inside a data URL. None when it is not usable."""
+    if source.startswith("data:image/"):
+        try:
+            data = base64.b64decode(source.partition(",")[2], validate=True)
+        except binascii.Error:
+            return None
+        return data if 0 < len(data) <= MAX_REFERENCE else None
+    for prefix, folder in (("/generated/", GENERATED_DIR), ("/api/v1/uploads/files/", UPLOAD_DIR)):
+        name = source.removeprefix(prefix)
+        # Only a plain file name: the address comes from the browser.
+        if name != source and re.fullmatch(r"[\w-][\w.-]*", name) and (folder / name).is_file():
+            return (folder / name).read_bytes()
     return None
 
 
@@ -74,8 +100,16 @@ async def generate_product_image(
     category: str = "electronics",
     product_name: str = "",
     variant: int = 0,
+    edit_prompt: str = "",
+    reference: str = "",
 ) -> dict:
-    key = _cache_key(prompt, width, height)
+    """`edit_prompt` shows the product of the `reference` picture in another scene, so that all pictures show the same product."""
+    local = local_ai.images_available()
+    picture = read_reference(reference) if local and edit_prompt and reference else None
+    if picture:
+        key = _cache_key(f"local {hashlib.md5(picture).hexdigest()} {edit_prompt}", width, height)
+    else:
+        key = _cache_key(f"local {prompt}" if local else prompt, width, height)
     cached = _cached_path(key)
     if cached:
         return {"url": f"/generated/{cached.name}", "provider": "cache", "cached": True}
@@ -83,7 +117,7 @@ async def generate_product_image(
     # After a page refresh the same image is asked for again while the first request is still at work.
     task = _running.get(key)
     if not task:
-        task = asyncio.create_task(_create_image(key, prompt, negative_prompt, width, height, category, product_name, variant))
+        task = asyncio.create_task(_create_image(key, prompt, negative_prompt, width, height, category, product_name, variant, edit_prompt, picture))
         _running[key] = task
         task.add_done_callback(lambda _: _running.pop(key, None))
     return await asyncio.shield(task)
@@ -91,7 +125,20 @@ async def generate_product_image(
 
 async def _create_image(
     key: str, prompt: str, negative_prompt: str, width: int, height: int, category: str, product_name: str, variant: int,
+    edit_prompt: str = "", picture: bytes | None = None,
 ) -> dict:
+    if local_ai.images_available():
+        try:
+            # Drawn at the size the models know best; the page scales it.
+            scale = 1024 / max(width, height)
+            size = int(width * scale), int(height * scale)
+            data = await (local_ai.redraw(edit_prompt, picture, *size) if picture else local_ai.draw(prompt, *size))
+            path = GENERATED_DIR / f"{key}.jpg"
+            Image.open(io.BytesIO(data)).convert("RGB").save(path, "JPEG", quality=92)
+            return {"url": f"/generated/{path.name}", "provider": "local", "cached": False}
+        except Exception as exc:
+            logger.warning("image generation on this computer failed: %r", exc)
+
     providers = [
         ("pollinations", _gen_pollinations),
         ("huggingface", _gen_huggingface),

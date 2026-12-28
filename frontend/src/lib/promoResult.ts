@@ -2,7 +2,9 @@ import { DATA_FILE, ImportError, list, num, readableImage, readZip, str } from "
 
 export type Status = "idle" | "loading" | "done" | "error";
 export type ImageState = { status: Status; url?: string };
-export type ImageJob = { role: string; prompt: string };
+export type ImageJob = { role: string; prompt: string; edit_prompt?: string };
+/** The video made from a script. `script` is the text it was made from, to notice later edits. */
+export type Film = { status: "running" | "done" | "error"; job?: string; url?: string; step?: string; done?: number; total?: number; script?: string };
 export type Text = Record<string, string>;
 /** AI images by role, kept in the browser for results that came from a file. */
 export type ImageFiles = Record<string, Blob>;
@@ -20,6 +22,7 @@ export const blankResult = () => ({
   videoIdx: 0, imageIdx: 0, resultName: "", interrupted: false,
   choices: {} as Record<string, string>, edits: {} as Record<string, Text>,
   orders: {} as Record<number, number[]>, beforeRemoval: {} as Record<number, number[]>, nextScene: ADDED_SCENE,
+  films: {} as Record<number, Film>,
 });
 export type Result = ReturnType<typeof blankResult>;
 
@@ -122,12 +125,14 @@ export function parseResult(raw: any): Result {
     product: str(raw.product), usps: str(raw.usps), price: str(raw.price), resultName: str(raw.resultName) || str(raw.product) || "불러온 결과",
     platform: ["instagram_reels", "youtube_shorts", "tiktok"].includes(raw.platform) ? raw.platform : blank.platform,
     trends, videos, carousels, interrupted: raw.interrupted === true,
-    imageJobs: list(raw.imageJobs).map((j) => ({ role: str(j?.role), prompt: str(j?.prompt) })).filter((j) => j.role && j.prompt),
+    imageJobs: list(raw.imageJobs).map((j) => ({ role: str(j?.role), prompt: str(j?.prompt), edit_prompt: str(j?.edit_prompt) })).filter((j) => j.role && j.prompt),
     images: Object.fromEntries(entriesOf(raw.images).filter(([, image]) => /^\/generated\/[\w.-]+$/.test(str(image?.url)))
       .map(([role, image]) => [role, { status: "done" as Status, url: str(image.url) }])),
     status: { trend: trends ? "done" : "error", video: videos.length > 0 ? "done" : "error", image: carousels.length > 0 ? "done" : "error" },
     choices: Object.fromEntries(entriesOf(raw.choices).map(([k, v]) => [k, str(v)])),
     edits, orders, beforeRemoval,
+    films: Object.fromEntries(entriesOf(raw.films).filter(([key, film]) => videos[Number(key)] && film?.status === "done" && /^\/generated\/[\w.-]+\.mp4$/.test(str(film.url)))
+      .map(([key, film]) => [Number(key), { status: "done" as const, url: str(film.url), script: str(film.script) }])),
     nextScene: Math.max(ADDED_SCENE - 1, ...sceneIds) + 1,
   };
 }
