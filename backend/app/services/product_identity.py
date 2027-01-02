@@ -39,6 +39,7 @@ NOUNS: dict[str, dict[str, str]] = {
     },
     "food": {
         "과자": "bowl of crunchy snacks", "라면": "bowl of Korean ramen noodles", "김치": "Korean kimchi in a ceramic bowl",
+        **{n: "box of dietary supplement next to a glass of water" for n in ("마그네슘", "비타민", "유산균", "오메가3", "영양제", "홍삼", "콜라겐", "루테인", "칼슘", "아연")},
         "커피": "cup of coffee with roasted coffee beans", "원두": "roasted coffee beans", "녹차": "cup of green tea with tea leaves",
         "견과": "bowl of mixed nuts", "견과류": "bowl of mixed nuts", "사과": "fresh red apples", "감귤": "fresh tangerines",
         "토마토": "fresh ripe tomatoes", "주스": "glass of fruit juice", "꿀": "jar of honey", "잼": "jar of fruit jam",

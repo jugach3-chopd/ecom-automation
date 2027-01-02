@@ -5,9 +5,11 @@ import { load, loadAll, remove, save } from "@/lib/browserStore";
 import { downloadFile, downloadZip, drawSquare, pngBytes, safeName, textBytes } from "@/lib/exportFiles";
 import { ImportError } from "@/lib/importFiles";
 import { resultFor } from "@/lib/contentResult";
+import BrandFolder from "@/components/BrandFolder";
+import { brandFacts, brandPhotos, learnFromScores, type Learned, loadScore, saveScore, type Score } from "@/lib/brand";
 import {
   ADDED_SCENE, blankResult, MAX_PHOTOS, readExport, restoreFiles,
-  type Film, type ImageFiles, type ImageJob, type ImageState, type Result, type SavedPhoto, type Status, type Text,
+  type Film, type ImageFiles, type ImageJob, type ImageState, type Result, type SavedPhoto, type Status, type Text, type Viral,
 } from "@/lib/promoResult";
 
 interface PromoStudioProps {
@@ -25,6 +27,8 @@ const PLATFORMS: Record<string, string> = {
 const VIDEO_TYPES: Record<string, string> = {
   pain: "불편 공감형", proof: "확인 시연형", guide: "고르는 법", product_review: "제품 리뷰", tutorial: "사용법", lifestyle: "라이프스타일", ugc_style: "UGC",
 };
+
+const typeName = (v: any): string => VIDEO_TYPES[v.video_type] || v.angle || v.video_type;
 
 const TIP_LABELS: Record<string, string> = {
   optimal_duration: "권장 길이", aspect_ratio: "화면 비율", resolution: "해상도", hook_window: "훅 구간",
@@ -230,14 +234,76 @@ function FilmCard({ film, stale, ready, fileName, onMake }: { film?: Film; stale
   );
 }
 
+const SCORE_FIELDS = [["views", "노출"], ["clicks", "클릭"], ["orders", "주문"], ["spend", "쓴 광고비(원)"]] as const;
+
+/** Numbers of one posted video. The next scripts lean on the way of telling that sold. */
+function ScoreCard({ id, product, type, name }: { id: string; product: string; type: string; name: string }) {
+  const [score, setScore] = useState<Score>({ product, type, typeName: name, views: "", clicks: "", orders: "", spend: "" });
+  const [learned, setLearned] = useState<Learned>({ lines: [] });
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let gone = false;
+    loadScore(id).then((saved) => { if (saved && !gone) setScore(saved); }, () => {});
+    learnFromScores().then((found) => { if (!gone) setLearned(found); });
+    return () => { gone = true; };
+  }, [id]);
+  const change = async (key: string, value: string) => {
+    const next = { ...score, [key]: value.replace(/\D/g, "") };
+    setScore(next);
+    await saveScore(id, next).catch(() => setFailed(true));
+    setLearned(await learnFromScores());
+  };
+  return (
+    <div className="card" style={{ marginTop: 16 }}>
+      <h2 style={{ marginBottom: 4 }}>올린 뒤 성과 적기</h2>
+      <p style={{ fontSize: 13, margin: "0 0 12px", ...muted }}>이 영상을 올린 광고 화면의 숫자를 옮겨 적으면, 다음에 만들 때 잘 팔린 방식으로 대본을 하나 더 씁니다.</p>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(110px, 1fr))", gap: 8, fontSize: 13 }}>
+        {SCORE_FIELDS.map(([key, label]) => (
+          <label key={key} style={{ display: "grid", gap: 4 }}>
+            <span style={muted}>{label}</span>
+            <input inputMode="numeric" value={score[key] && Number(score[key]).toLocaleString()} onChange={(e) => change(key, e.target.value)} style={{ width: "100%", boxSizing: "border-box" }} />
+          </label>
+        ))}
+      </div>
+      {failed && <p role="alert" style={{ fontSize: 13, margin: "10px 0 0" }}>브라우저에 저장하지 못했습니다.</p>}
+      {learned.best ? (
+        <div style={{ fontSize: 14, lineHeight: 1.7, marginTop: 12 }}>
+          <strong>지금까지는 {learned.best.typeName}이 가장 낫습니다.</strong>
+          <ul style={{ margin: "4px 0 0", paddingLeft: 20, ...muted }}>{learned.lines.map((line) => <li key={line}>{line}</li>)}</ul>
+        </div>
+      ) : <p style={{ fontSize: 12, margin: "10px 0 0", ...muted }}>노출 1,000번이나 클릭 100번이 넘어야 판단합니다. 그보다 적으면 우연일 수 있습니다.</p>}
+    </div>
+  );
+}
+
+function ViralCard({ video, busy, onMake }: { video: Viral; busy: boolean; onMake: () => void }) {
+  return (
+    <li className="card" style={{ display: "flex", gap: 20, flexWrap: "wrap", alignItems: "start" }}>
+      <div style={{ width: 110 }}>
+        <div style={{ fontSize: 28, fontWeight: 800, lineHeight: 1.2 }}>{video.multiple ? `${video.multiple >= 10 ? Math.round(video.multiple).toLocaleString() : video.multiple}배` : "-"}</div>
+        <div style={{ fontSize: 12, ...muted }}>{video.multiple ? "이 채널의 평소보다" : "평소 조회수를 모름"}</div>
+      </div>
+      <div style={{ flex: "1 1 300px", display: "grid", gap: 6, fontSize: 14, lineHeight: 1.6 }}>
+        <a href={video.url} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 700, overflowWrap: "anywhere", color: "inherit" }}>{video.title}</a>
+        <span style={{ fontSize: 13, ...muted }}>
+          {[video.channel, `${video.views.toLocaleString()}회`, video.duration_sec ? `${video.duration_sec}초` : "", video.published].filter(Boolean).join(" · ")}
+        </span>
+        <strong>{video.format_name}</strong>
+        <ul style={{ margin: 0, paddingLeft: 20 }}>{video.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+        <button type="button" onClick={onMake} disabled={busy} style={{ justifySelf: "start", fontSize: 13, padding: "8px 14px", marginTop: 4 }}>이 공식으로 우리 제품 대본 쓰기</button>
+      </div>
+    </li>
+  );
+}
+
 const seconds = (edit: Edit) => Number(edit.text.duration) || 0;
 
 const smallButton = {
   fontSize: 12, padding: "4px 10px", whiteSpace: "nowrap", background: "var(--surface-2)", color: "var(--text-secondary)", border: "1px solid var(--border)",
 } as const;
 
-function Scene({ number, count, added, edit, onMove, onAdd, onRemove }: {
-  number: number; count: number; added: boolean; edit: Edit; onMove: (step: number) => void; onAdd: () => void; onRemove: () => void;
+function Scene({ number, count, added, role, edit, onMove, onAdd, onRemove }: {
+  number: number; count: number; added: boolean; role?: string; edit: Edit; onMove: (step: number) => void; onAdd: () => void; onRemove: () => void;
 }) {
   const { text } = edit;
   const empty = !text.text_overlay && !text.narration && !text.description;
@@ -254,6 +320,7 @@ function Scene({ number, count, added, edit, onMove, onAdd, onRemove }: {
         </div>
       ) : (
         <div style={{ flex: "1 1 220px", display: "grid", gap: 4, fontSize: 14, lineHeight: 1.6, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+          {role && <span style={{ fontSize: 12, ...muted }}>{role}</span>}
           <strong style={{ fontSize: 16 }}>{text.text_overlay}</strong>
           {text.narration && <span>{text.narration}</span>}
           {(text.description || empty) && <span style={{ fontSize: 13, ...muted }}>{empty ? "내용 없음" : `화면: ${text.description}`}</span>}
@@ -364,11 +431,12 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const [section, setSection] = useState("video");
 
   const [trends, setTrends] = useState<any>(null);
+  const [viral, setViral] = useState<Viral[]>([]);
   const [videos, setVideos] = useState<any[]>([]);
   const [carousels, setCarousels] = useState<any[]>([]);
   const [imageJobs, setImageJobs] = useState<ImageJob[]>([]);
   const [images, setImages] = useState<Record<string, ImageState>>({});
-  const [status, setStatus] = useState<Record<string, Status>>({ trend: "idle", video: "idle", image: "idle" });
+  const [status, setStatus] = useState<Record<string, Status>>({ trend: "idle", viral: "idle", video: "idle", image: "idle" });
   const [videoIdx, setVideoIdx] = useState(0);
   const [imageIdx, setImageIdx] = useState(0);
   const runId = useRef(0);
@@ -388,6 +456,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const importInput = useRef<HTMLInputElement>(null);
   const exportArea = useRef<HTMLDivElement>(null);
   const [saveFailed, setSaveFailed] = useState(false);
+  const [formulaError, setFormulaError] = useState(false);
 
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [photoError, setPhotoError] = useState("");
@@ -421,7 +490,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     setPhotoError("");
     setResultId(id); setCreatedAt(result.createdAt);
     setProduct(result.resultName || result.product); setPlatform(result.platform); setUsps(result.usps); setPrice(result.price); setSection(result.section);
-    setTrends(result.trends); setVideos(result.videos); setCarousels(result.carousels); setImageJobs(result.imageJobs);
+    setTrends(result.trends); setViral(result.viral || []); setVideos(result.videos); setCarousels(result.carousels); setImageJobs(result.imageJobs);
     setVideoIdx(result.videoIdx); setImageIdx(result.imageIdx); setResultName(result.resultName);
     setChoices(result.choices); setEdits(result.edits); setOrders(result.orders); setBeforeRemoval(result.beforeRemoval); setFilms(result.films || {});
     nextScene.current = result.nextScene;
@@ -431,6 +500,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     setInterrupted(result.interrupted || Object.values(result.status).includes("loading"));
     setStatus({
       trend: settle(result.status.trend, !!result.trends),
+      viral: settle(result.status.viral || "idle", !!result.viral?.length),
       video: settle(result.status.video, result.videos.length > 0),
       image: settle(result.status.image, result.carousels.length > 0),
     });
@@ -497,7 +567,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   }, []);
 
   const currentResult = (): Result => ({
-    createdAt, product, platform, usps, price, section, trends, videos, carousels, imageJobs, images, status,
+    createdAt, product, platform, usps, price, section, trends, viral, videos, carousels, imageJobs, images, status,
     videoIdx, imageIdx, resultName, interrupted, choices, edits, orders, beforeRemoval, nextScene: nextScene.current, films,
   });
 
@@ -514,7 +584,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
       return old.name === name ? prev : prev.map((item) => (item === old ? { ...item, name } : item));
     });
     (worthSaving ? save(RESULT_KEY + resultId, currentResult()) : remove(...keysOf(resultId))).catch(() => setSaveFailed(true));
-  }, [restored, worthSaving, resultId, createdAt, product, platform, usps, price, section, trends, videos, carousels, imageJobs, images, status,
+  }, [restored, worthSaving, resultId, createdAt, product, platform, usps, price, section, trends, viral, videos, carousels, imageJobs, images, status,
     videoIdx, imageIdx, resultName, interrupted, choices, edits, orders, beforeRemoval, films]);
 
   useEffect(() => {
@@ -580,6 +650,43 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
   const started = Object.values(status).some((s) => s !== "idle");
   const locked = !restored || busy || Object.values(images).some((i) => i.status === "loading");
 
+  /** What the seller entered here or on the product tab, with the brand and what earlier ads taught. */
+  const factsFor = async (name: string) => {
+    // The detail page's strategy is used when there is one, so that both tell the buyer the same thing.
+    const [content, brand, learned] = await Promise.all([resultFor(name), brandFacts(), learnFromScores()]);
+    const facts = {
+      product_name: name,
+      usps: usps.trim() ? usps.split(",").map((u) => u.trim()).filter(Boolean) : content?.info.usps || [],
+      price: Number(price.replace(/\D/g, "")) || content?.info.price || 0,
+      specs: content?.info.specs || {},
+    };
+    const strategy = content?.strategy || await post("/content/strategy", facts).catch(() => null);
+    return { content, learned, body: { ...facts, platform, brand, learned: learned.lines, plan: strategy?.plan } };
+  };
+
+  /** One more script in a formula that spread. `basis` is the real video it comes from. */
+  const addFromFormula = async (body: any, format: string, place: number, current: () => boolean, basis?: Viral) => {
+    const data = await post("/promotion/video/from-formula", { ...body, format, letter: String.fromCharCode(65 + place) });
+    if (current()) setVideos((prev) => [...prev, { ...data, basis, learned: !basis }]);
+  };
+
+  const makeFromViral = async (source: Viral) => {
+    const name = resultName || product.trim();
+    if (!name || locked || exporting || importing) return;
+    const run = runId.current;
+    const current = () => run === runId.current;
+    setStatus((prev) => ({ ...prev, viral: "loading" }));
+    setSection("video");
+    try {
+      const { body } = await factsFor(name);
+      await addFromFormula({ ...body, trend_titles: [source.title] }, source.format, videos.length, current, source);
+      if (current()) setVideoIdx(videos.length);
+    } catch {
+      if (current()) setFormulaError(true);
+    }
+    if (current()) setStatus((prev) => ({ ...prev, viral: "done" }));
+  };
+
   const generateAll = async () => {
     const name = product.trim();
     if (!name || busy || exporting || importing || !restored) return;
@@ -595,9 +702,19 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     const current = () => run === runId.current;
     const mark = (key: string, value: Status) => setStatus((prev) => ({ ...prev, [key]: value }));
 
-    setTrends(null); setVideos([]); setCarousels([]); setImages({}); setImageFiles({}); setImageJobs([]); setChoices({}); setEdits({}); setOrders({}); setBeforeRemoval({}); setFilms({});
+    setFormulaError(false);
+    setTrends(null); setViral([]); setVideos([]); setCarousels([]); setImages({}); setImageFiles({}); setImageJobs([]); setChoices({}); setEdits({}); setOrders({}); setBeforeRemoval({}); setFilms({});
     setVideoIdx(0); setImageIdx(0);
-    setStatus({ trend: "loading", video: "loading", image: "loading" });
+    setStatus({ trend: "loading", viral: "loading", video: "loading", image: "loading" });
+
+    // Photos kept in the brand folder for this product.
+    if (photosRef.current.length === 0) {
+      const kept = await Promise.all((await brandPhotos(name)).slice(0, MAX_PHOTOS).map((p) => readPhoto(new File([p.file], p.name, { type: p.file.type }))));
+      if (!current()) return;
+      const found = kept.filter((p): p is Photo => p !== null);
+      photosRef.current = found;
+      setPhotos(found);
+    }
 
     let titles: string[] = [];
     try {
@@ -611,23 +728,18 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
       mark("trend", "error");
     }
 
-    // The detail page's strategy is used when there is one, so that both tell the buyer the same thing.
-    const content = await resultFor(name);
-    const facts = {
-      product_name: name,
-      usps: usps.trim() ? usps.split(",").map((u) => u.trim()).filter(Boolean) : content?.info.usps || [],
-      price: Number(price.replace(/\D/g, "")) || content?.info.price || 0,
-      specs: content?.info.specs || {},
-    };
-    const strategy = content?.strategy || await post("/content/strategy", facts).catch(() => null);
+    const spreading: Promise<Viral[]> = post("/promotion/viral", { keyword: name }).then((data) => data.videos, () => []);
+    spreading.then((found) => { if (current()) setViral(found); });
+
+    const { content, learned, body: known } = await factsFor(name);
     if (!current()) return;
-    const body = { ...facts, trend_titles: titles, plan: strategy?.plan };
+    const body = { ...known, trend_titles: titles };
 
     // Alternate so the first script and first carousel both appear early.
     const made = { video: 0, image: 0 };
     for (let i = 0; i < VARIANTS; i++) {
       try {
-        const data = await post("/promotion/video/generate", { ...body, platform, variant_index: i });
+        const data = await post("/promotion/video/generate", { ...body, variant_index: i });
         if (!current()) return;
         made.video += 1;
         setVideos((prev) => [...prev, data]);
@@ -649,6 +761,16 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
       if (!current()) return;
     }
     mark("image", made.image ? "done" : "error");
+
+    // The seller's own numbers come before what works for others.
+    const found = await spreading;
+    if (!current()) return;
+    // A formula unlike the three standard scripts gives the seller something new to compare.
+    const basis = learned.best ? undefined : found.find((v) => !["empathy", "review", "list"].includes(v.format)) || found.find((v) => v.format !== "empathy") || found[0];
+    const format = learned.best?.type || basis?.format;
+    if (format && made.video) await addFromFormula(body, format, made.video, current, basis).catch(() => { if (current()) setFormulaError(true); });
+    if (!current()) return;
+    mark("viral", found.length ? "done" : "error");
   };
 
   const missingImages = imageJobs.filter((job) => images[job.role]?.status !== "done");
@@ -751,7 +873,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
     changeOrder(next);
   };
   const captions = [
-    ...videos.map((v: any) => ({ label: `영상 ${v.variant} · ${VIDEO_TYPES[v.video_type] || v.video_type}`, text: v.caption.caption })),
+    ...videos.map((v: any) => ({ label: `영상 ${v.variant} · ${typeName(v)}`, text: v.caption.caption })),
     ...carousels.map((v: any) => ({ label: `캐러셀 ${v.variant} · ${v.template_name}`, text: v.caption.caption })),
   ];
 
@@ -765,7 +887,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
       };
       addText("영상 대본.txt", videos.map((v, i) => {
         const list = scenesOf(i);
-        return `■ 영상 ${v.variant} · ${VIDEO_TYPES[v.video_type] || v.video_type} (${totalOf(list)}초, ${list.length}컷)\n\n${scriptText(list)}`;
+        return `■ 영상 ${v.variant} · ${typeName(v)} (${totalOf(list)}초, ${list.length}컷)\n\n${scriptText(list)}`;
       }));
       addText("캡션.txt", captions.map((c) => `■ ${c.label}\n\n${editOf(`caption-${c.label}`, { caption: c.text }).text.caption}`));
       addText("캐러셀 문구.txt", carousels.map((v, i) => `■ 캐러셀 ${v.variant} · ${v.template_name}\n\n${
@@ -825,7 +947,7 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
       <div style={{ marginBottom: 20 }}>
         <h2 style={{ fontSize: 20, marginBottom: 4, fontWeight: 700 }}>홍보 콘텐츠 생성</h2>
         <p style={{ fontSize: 13, margin: 0, ...muted }}>
-          제품 콘텐츠의 판매 전략과 조회수가 높은 실제 영상을 바탕으로 실제 영상과 대본, 이미지 캐러셀, 캡션을 만듭니다. 세 가지는 서로 다른 방향이라 반응을 비교할 수 있습니다.
+          평소보다 크게 뜬 실제 영상을 찾아 왜 떴는지 분석하고, 그 공식으로 우리 제품의 영상, 대본, 이미지 캐러셀, 캡션을 새로 만듭니다. 올린 뒤 성과를 적으면 다음 대본에 반영됩니다.
         </p>
       </div>
 
@@ -868,6 +990,8 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
         </ul>
         {restored && locked && <p style={{ fontSize: 12, margin: "10px 0 0", ...muted }}>생성이 끝나면 다른 결과를 열 수 있습니다.</p>}
       </div>
+
+      <BrandFolder product={product} />
 
       <div className="card" style={{ marginBottom: 20 }}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12, alignItems: "end", fontSize: 13 }}>
@@ -935,12 +1059,12 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
             </p>
           )}
           <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 20, borderBottom: "1px solid var(--border)", paddingBottom: 8 }}>
-            {[["video", "영상"], ["image", "이미지 캐러셀"], ["trend", "트렌드 분석"], ["caption", "캡션/해시태그"]].map(([key, label]) => (
+            {[["video", "영상"], ["image", "이미지 캐러셀"], ["trend", "뜨는 영상 분석"], ["caption", "캡션/해시태그"]].map(([key, label]) => (
               <button key={key} onClick={() => setSection(key)} style={{
                 background: section === key ? "var(--accent)" : "transparent",
                 color: section === key ? "#fff" : "var(--text-secondary)",
                 fontSize: 13, padding: "6px 14px", border: "none", borderRadius: 6,
-              }}>{label}{status[key] === "loading" ? " …" : ""}</button>
+              }}>{label}{status[key] === "loading" || (key === "trend" && status.viral === "loading") ? " …" : ""}</button>
             ))}
           </div>
 
@@ -948,12 +1072,22 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
             <>
               <Progress status={status.video} done={videos.length} />
               <Notice status={video ? "done" : status.video} loading="첫 대본을 쓰고 있습니다. 보통 1분 안에 나옵니다." error="대본을 만들지 못했습니다. 다시 생성해 주세요." />
+              {status.viral === "loading" && status.video === "done" && <p role="status" style={{ fontSize: 13, margin: "0 0 12px", ...muted }}>잘되는 영상의 공식으로 대본을 하나 더 쓰고 있습니다.</p>}
+              {formulaError && <p role="alert" style={{ fontSize: 13, margin: "0 0 12px" }}>뜨는 영상의 공식으로 쓰는 대본을 만들지 못했습니다. &quot;뜨는 영상 분석&quot;에서 다시 만들 수 있습니다.</p>}
               {video && (
                 <>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
-                    <VariantTabs labels={videos.map((v: any) => `${v.variant} · ${VIDEO_TYPES[v.video_type] || v.video_type}`)} selected={videoIdx} onSelect={setVideoIdx} />
+                    <VariantTabs labels={videos.map((v: any) => `${v.variant} · ${typeName(v)}`)} selected={videoIdx} onSelect={setVideoIdx} />
                     <SourceBadge source={video.source} />
                   </div>
+                  {video.why && (
+                    <p style={{ fontSize: 14, lineHeight: 1.7, margin: "0 0 16px" }}>
+                      {video.basis
+                        ? <><a href={video.basis.url} target="_blank" rel="noopener noreferrer" style={{ color: "inherit" }}>{video.basis.title}</a>{video.basis.multiple ? ` 영상이 평소보다 ${video.basis.multiple.toLocaleString()}배 떴습니다.` : " 영상을 참고했습니다."} </>
+                        : video.learned ? "지난 성과가 가장 좋았던 방식입니다. " : ""}
+                      {video.why}{video.basis && " 순서만 참고했고 문구와 장면은 모두 우리 제품으로 새로 썼습니다."}
+                    </p>
+                  )}
                   <FilmCard film={films[videoIdx]} stale={!!films[videoIdx]?.script && films[videoIdx].script !== filmScript(videoIdx)} ready={!!filmPicture && restored}
                     fileName={`${safeName(resultName)}_영상_${video.variant}.mp4`} onMake={() => makeFilm(videoIdx)} />
                   <div className="card">
@@ -971,13 +1105,14 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
                     </div>
                     <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>
                       {scenes.map(({ id, edit }, i) => (
-                        <Scene key={`${videoIdx}-${id}`} number={i + 1} count={scenes.length} added={id >= ADDED_SCENE} edit={edit}
+                        <Scene key={`${videoIdx}-${id}`} number={i + 1} count={scenes.length} added={id >= ADDED_SCENE} role={originalScenes[id]?.role} edit={edit}
                           onMove={(step) => moveScene(i, step)}
                           onAdd={() => changeOrder([...order.slice(0, i + 1), nextScene.current++, ...order.slice(i + 1)])}
                           onRemove={() => changeOrder(order.filter((other) => other !== id), order)} />
                       ))}
                     </ol>
                   </div>
+                  <ScoreCard key={`${resultId}:${videoIdx}`} id={`${resultId}:${videoIdx}`} product={resultName} type={video.video_type} name={typeName(video)} />
                 </>
               )}
             </>
@@ -1016,6 +1151,16 @@ export default function PromoStudio({ sharedKeyword }: PromoStudioProps) {
 
           {section === "trend" && (
             <>
+              <div style={{ marginBottom: 24 }}>
+                <h2 style={{ fontSize: 17, margin: "0 0 4px" }}>평소보다 크게 뜬 영상</h2>
+                <p style={{ fontSize: 13, margin: "0 0 12px", lineHeight: 1.6, ...muted }}>
+                  조회수를 그 채널의 다른 영상들과 비교해 골랐습니다. 이유는 제목, 설명란, 조회수, 좋아요로 분석한 것이며 영상 속 장면까지 본 것은 아닙니다. 대본을 쓰기 전에 직접 한 번 보세요.
+                </p>
+                {viral.length === 0 && <Notice status={status.viral === "loading" ? "loading" : "error"} loading="채널마다 평소 조회수를 확인하고 있습니다." error={status.viral === "idle" ? "다시 생성하면 평소보다 크게 뜬 영상을 찾아 드립니다." : "평소보다 크게 뜬 영상을 찾지 못했습니다."} />}
+                <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 12 }}>
+                  {viral.map((v) => <ViralCard key={v.url} video={v} busy={locked || exporting || importing} onMake={() => makeFromViral(v)} />)}
+                </ul>
+              </div>
               <Notice status={status.trend} loading="유튜브 검색 결과를 수집하고 있습니다." error="유튜브 트렌드를 수집하지 못했습니다. 대본은 트렌드 참고 없이 만들어집니다." />
               {trends && (
                 <div style={{ display: "grid", gap: 16 }}>

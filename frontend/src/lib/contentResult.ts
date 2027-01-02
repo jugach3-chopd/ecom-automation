@@ -16,8 +16,8 @@ export type ImageEntry = { url: string; path: string; type: string };
 
 /** The file that lets an exported ZIP be opened again. The detail page is left out, because it is rebuilt from the copy. */
 export function restoreFile(entry: any, images: ImageEntry[]): Record<string, Uint8Array> {
-  const { inputs, copyResult, thumbnailVariants, original, strategy } = entry;
-  const data = { version: 1, kind: "content", result: { inputs, copyResult, thumbnailVariants, original, strategy }, images };
+  const { inputs, copyResult, thumbnailVariants, original, strategy, info } = entry;
+  const data = { version: 1, kind: "content", result: { inputs, copyResult, thumbnailVariants, original, strategy, brand: info?.brand }, images };
   return { [DATA_FILE]: new TextEncoder().encode(JSON.stringify(data)) };
 }
 
@@ -125,6 +125,7 @@ export async function readContentExport(file: File) {
     copyResult: { copy, category: pick(raw.copyResult.category, CATEGORIES, "general"), has_facts: raw.copyResult.has_facts === true },
     thumbnailVariants: variants.length > 0 ? variants : undefined,
     strategy: parseStrategy(raw.strategy),
+    brand: { name: str(raw.brand?.name), story: str(raw.brand?.story) },
     // The copy before the seller's edits.
     ...(raw.original?.copy && {
       original: { copy: parseCopy(raw.original.copy), texts: raw.original.texts ? variants.map((v, i) => str(list(raw.original.texts)[i] ?? v.text)) : undefined },

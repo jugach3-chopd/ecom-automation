@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import BrandFolder from "@/components/BrandFolder";
+import { brandFacts, brandPhotos } from "@/lib/brand";
 import DemoNotice from "@/components/DemoNotice";
 import {
   type Copy, COPY_FIELDS, CopyEditor, EditField, PageEditor, ResetButton, SEO_FIELDS, sellerSections, SeoEditor, tidyCopy, tidyPage,
@@ -280,7 +282,9 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     setImportNote("");
     try {
       const { lost, inputs: saved, ...result } = await readContentExport(file);
-      const entry = withSpec({ ...newEntry(saved), ...result });
+      const { brand, ...kept } = result;
+      const fresh = newEntry(saved);
+      const entry = withSpec({ ...fresh, info: { ...fresh.info, brand }, ...kept });
       latestRef.current.set(entry.id, entry);
       await save(RESULT_KEY + entry.id, entry).catch(() => setSaveFailed(true));
       setSavedHistory((prev) => [entry, ...prev]);
@@ -546,7 +550,20 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
     setLoading(true);
     setError("");
 
-    let entry: any = newEntry({ ...inputs, product: productName, specs: overrideSpecs ?? specs });
+    // Photos kept in the brand folder for this product, when none were added here.
+    let pictures = uploadedImages;
+    if (!pictures.length) {
+      const kept = (await brandPhotos(productName)).slice(0, 5);
+      if (kept.length) {
+        const form = new FormData();
+        kept.forEach((p) => form.append("files", p.file, p.name));
+        const sent = await fetch("/api/v1/uploads/product-images", { method: "POST", body: form }).then((res) => (res.ok ? res.json() : null), () => null);
+        pictures = sent?.images || [];
+        setUploadedImages(pictures);
+      }
+    }
+    let entry: any = newEntry({ ...inputs, product: productName, specs: overrideSpecs ?? specs, uploadedImages: pictures });
+    entry.info.brand = await brandFacts();
     const { info } = entry;
     const before = latestRef.current.get(shownRef.current);
     show(entry);
@@ -589,7 +606,7 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
   const sectionLabels: Record<string, string> = {
     hero: "맨 위 이미지", empathy: "고객의 불편", checklist: "사기 전에 확인할 것", howto: "오래 쓰는 방법", usp_3: "핵심 장점", spec: "상품 정보", scenario: "이런 분께 추천합니다",
     comparison: "경쟁 비교", review_highlight: "리뷰", certification: "인증", bundle: "구성품",
-    qa: "자주 묻는 질문", cta: "구매 유도",
+    brand: "브랜드 이야기", qa: "자주 묻는 질문", cta: "구매 유도",
   };
 
   const platformRules: Record<string, { title: number; tags: number; desc: number; tips: string }> = {
@@ -626,6 +643,8 @@ export default function ContentStudio({ sharedKeyword }: ContentStudioProps) {
           <span role="status">{importNote}</span>
         </div>
       </div>
+
+      <BrandFolder product={product} />
 
       {/* Input */}
       <div className="card" style={{ marginBottom: 20 }}>

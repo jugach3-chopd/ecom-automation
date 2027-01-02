@@ -191,7 +191,7 @@ async def collect_trends(keyword: str) -> dict:
     if not videos:
         raise ValueError("검색 결과가 없습니다")
     result = {
-        **summarise(videos), "keyword": keyword, "source": source, "related_keywords": related,
+        **summarise(videos), "keyword": keyword, "source": source, "related_keywords": related, "videos": videos,
         "collected_at": datetime.now(timezone.utc).isoformat(),
     }
     _cache[keyword] = (time.time(), result)

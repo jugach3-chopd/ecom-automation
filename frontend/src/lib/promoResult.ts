@@ -10,15 +10,21 @@ export type Text = Record<string, string>;
 export type ImageFiles = Record<string, Blob>;
 export type SavedPhoto = { id: string; name: string; file: Blob };
 
+/** A real video that did better than its channel usually does, and why. */
+export type Viral = {
+  url: string; title: string; channel: string; published: string; views: number; usual_views: number; multiple: number;
+  duration_sec: number; format: string; format_name: string; reasons: string[];
+};
+
 export const MAX_PHOTOS = 10;
 // Scenes the user added have ids from here up; lower ids index the original scenes.
 export const ADDED_SCENE = 1000;
 
 export const blankResult = () => ({
   createdAt: Date.now(), product: "", platform: "instagram_reels", usps: "", price: "", section: "video",
-  trends: null as any, videos: [] as any[], carousels: [] as any[], imageJobs: [] as ImageJob[],
+  trends: null as any, viral: [] as Viral[], videos: [] as any[], carousels: [] as any[], imageJobs: [] as ImageJob[],
   images: {} as Record<string, ImageState>,
-  status: { trend: "idle", video: "idle", image: "idle" } as Record<string, Status>,
+  status: { trend: "idle", viral: "idle", video: "idle", image: "idle" } as Record<string, Status>,
   videoIdx: 0, imageIdx: 0, resultName: "", interrupted: false,
   choices: {} as Record<string, string>, edits: {} as Record<string, Text>,
   orders: {} as Record<number, number[]>, beforeRemoval: {} as Record<number, number[]>, nextScene: ADDED_SCENE,
@@ -79,13 +85,19 @@ function parseTrends(raw: any) {
   };
 }
 
+const parseViral = (raw: unknown): Viral[] => list(raw).slice(0, 10).filter((v) => /^https:\/\//.test(str(v?.url))).map((v) => ({
+  url: str(v.url), title: str(v.title), channel: str(v.channel), published: str(v.published), views: num(v.views), usual_views: num(v.usual_views),
+  multiple: num(v.multiple), duration_sec: num(v.duration_sec), format: str(v.format), format_name: str(v.format_name), reasons: list(v.reasons).map(str),
+}));
+
 /** Rebuild a result field by field, so a damaged or edited file cannot break the page. */
 export function parseResult(raw: any): Result {
   const videos = list(raw?.videos).map((v) => ({
     variant: str(v?.variant), video_type: str(v?.video_type), source: str(v?.source), caption: { caption: str(v?.caption?.caption) },
+    angle: str(v?.angle), why: str(v?.why), basis: parseViral([v?.basis])[0], learned: v?.learned === true,
     script: {
       scenes: list(v?.script?.scenes).slice(0, ADDED_SCENE).map((s) => ({
-        duration_sec: num(s?.duration_sec), text_overlay: str(s?.text_overlay), narration: str(s?.narration), description: str(s?.description),
+        duration_sec: num(s?.duration_sec), text_overlay: str(s?.text_overlay), narration: str(s?.narration), description: str(s?.description), role: str(s?.role),
       })),
     },
   }));
@@ -119,16 +131,17 @@ export function parseResult(raw: any): Result {
     ...Object.keys(edits).map((key) => Number(/^scene-\d+-(\d+)$/.exec(key)?.[1] ?? 0)),
   ];
   const trends = parseTrends(raw.trends);
+  const viral = parseViral(raw.viral);
   const blank = blankResult();
   return {
     ...blank,
     product: str(raw.product), usps: str(raw.usps), price: str(raw.price), resultName: str(raw.resultName) || str(raw.product) || "불러온 결과",
     platform: ["instagram_reels", "youtube_shorts", "tiktok"].includes(raw.platform) ? raw.platform : blank.platform,
-    trends, videos, carousels, interrupted: raw.interrupted === true,
+    trends, viral, videos, carousels, interrupted: raw.interrupted === true,
     imageJobs: list(raw.imageJobs).map((j) => ({ role: str(j?.role), prompt: str(j?.prompt), edit_prompt: str(j?.edit_prompt) })).filter((j) => j.role && j.prompt),
     images: Object.fromEntries(entriesOf(raw.images).filter(([, image]) => /^\/generated\/[\w.-]+$/.test(str(image?.url)))
       .map(([role, image]) => [role, { status: "done" as Status, url: str(image.url) }])),
-    status: { trend: trends ? "done" : "error", video: videos.length > 0 ? "done" : "error", image: carousels.length > 0 ? "done" : "error" },
+    status: { trend: trends ? "done" : "error", viral: viral.length > 0 ? "done" : "error", video: videos.length > 0 ? "done" : "error", image: carousels.length > 0 ? "done" : "error" },
     choices: Object.fromEntries(entriesOf(raw.choices).map(([k, v]) => [k, str(v)])),
     edits, orders, beforeRemoval,
     films: Object.fromEntries(entriesOf(raw.films).filter(([key, film]) => videos[Number(key)] && film?.status === "done" && /^\/generated\/[\w.-]+\.mp4$/.test(str(film.url)))

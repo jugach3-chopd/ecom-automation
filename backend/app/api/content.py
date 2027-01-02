@@ -110,6 +110,7 @@ async def generate_detail_page(data: dict):
         original_price=data.get("original_price", 0),
         images=data.get("images", []),
         highlights=data.get("highlights", []),
+        brand=data.get("brand") or {},
     ), data.get("copy_data", {}))
 
 
@@ -125,6 +126,7 @@ async def generate_copy(data: dict):
         price=data.get("price", 0),
         improve=data.get("improve", [])[:5],
         plan=data.get("plan"),
+        brand=data.get("brand"),
     ))
     return {"copy": copy, "category": _category(data, name), "has_facts": bool(data.get("usps") or data.get("specs"))}
 

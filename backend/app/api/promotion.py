@@ -7,8 +7,10 @@ from fastapi import APIRouter, HTTPException
 
 from app.services import local_ai, promo_video
 from app.services.promo_analysis import PLATFORM_BEST_PRACTICES, run_promo_analysis
-from app.services.promo_writer import VARIANT_COUNT, PromoRequest, write_carousel, write_video
+from app.services.promo_formats import FORMATS, OF_TYPE
+from app.services.promo_writer import VARIANT_COUNT, PromoRequest, write_carousel, write_from_formula, write_video
 from app.services.trend_collector import collect_trends
+from app.services.viral import find_viral
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +78,7 @@ async def get_trends(data: dict):
     except (httpx.HTTPError, ValueError) as exc:
         logger.warning("trend collection failed: %s", type(exc).__name__)
         raise HTTPException(502, "유튜브 트렌드 수집에 실패했습니다") from exc
+    trends = {k: v for k, v in trends.items() if k != "videos"}
     return {**trends, "platform_tips": PLATFORM_BEST_PRACTICES.get(data.get("platform", ""), {})}
 
 
@@ -86,7 +89,30 @@ def promo_request(data: dict) -> PromoRequest:
     return PromoRequest(
         product_name=name, platform=data.get("platform", "instagram_reels"), usps=data.get("usps", []), specs=data.get("specs", {}),
         price=data.get("price", 0), titles=data.get("trend_titles", []), plan=data.get("plan"),
+        brand=data.get("brand"), learned=[str(x)[:200] for x in data.get("learned") or []][:5],
     )
+
+
+@router.post("/viral")
+async def get_viral(data: dict):
+    """Videos that did better than their channel usually does, and why."""
+    keyword = str(data.get("keyword") or "").strip()[:100]
+    if not keyword:
+        raise HTTPException(422, "키워드를 입력하세요")
+    try:
+        return await find_viral(keyword)
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("viral search failed: %s", type(exc).__name__)
+        raise HTTPException(502, "뜨는 영상을 찾지 못했습니다") from exc
+
+
+@router.post("/video/from-formula")
+async def generate_from_formula(data: dict):
+    """A new script for the seller's product in the formula of a video that spread."""
+    key = OF_TYPE.get(data.get("format"), data.get("format"))
+    if key not in FORMATS:
+        raise HTTPException(422, "알 수 없는 영상 공식입니다")
+    return await write_from_formula(promo_request(data), key, str(data.get("letter") or "D")[:2])
 
 
 @router.post("/video/generate")

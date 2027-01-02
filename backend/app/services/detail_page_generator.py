@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from html import escape
 
 # The order in which a buyer is persuaded: "that is me", why this one, proof, does it fit, last doubts.
-ORDER = ["hero", "empathy", "usp_3", "review_highlight", "certification", "comparison", "spec", "scenario", "checklist", "howto", "bundle", "qa", "cta"]
+ORDER = ["hero", "empathy", "usp_3", "review_highlight", "certification", "comparison", "spec", "scenario", "checklist", "howto", "bundle", "brand", "qa", "cta"]
 
 
 @dataclass
@@ -26,6 +26,7 @@ class DetailPageRequest:
     original_price: int = 0
     images: list[str] = field(default_factory=list)
     highlights: list[str] = field(default_factory=list)  # the seller's own facts, repeated next to the price
+    brand: dict = field(default_factory=dict)  # {name, story}
 
 
 # Sections only the seller can fill in.
@@ -92,6 +93,8 @@ CSS = """
   .detail-page .cert-badges, .detail-page .bundle-items { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; }
   .detail-page .cert-badge, .detail-page .bundle-item { flex: 0 1 190px; border: 1px solid #ddd; border-radius: 14px; padding: 22px 16px; text-align: center; font-size: 16px; font-weight: 700; }
   .detail-page .cert-badge small, .detail-page .bundle-item small { display: block; font-size: 14px; font-weight: 400; color: #666; }
+  .detail-page .brand-title { font-size: 25px; font-weight: 800; margin: 0 0 14px; }
+  .detail-page .brand-story { font-size: 17px; color: #444; white-space: pre-line; }
   .detail-page .qa-item { max-width: 640px; margin: 0 auto; padding: 22px 0; border-bottom: 1px solid #e3e3df; }
   .detail-page .qa-item h4 { font-size: 18px; font-weight: 800; margin: 0 0 8px; }
   .detail-page .qa-item p { color: #555; font-size: 16px; }
@@ -202,6 +205,13 @@ def _render_sections(req: DetailPageRequest, copy: dict[str, dict]) -> dict[str,
     if bundle:
         items = "".join(f'<div class="bundle-item">{escape(b["name"])}<small>{escape(b.get("qty", ""))}</small></div>' for b in bundle)
         out["bundle"] = f'<section class="bundle"><h2>구성품 안내</h2><div class="bundle-items">{items}</div></section>'
+
+    if req.brand.get("story"):
+        brand_name = escape(str(req.brand.get("name") or ""))
+        out["brand"] = (
+            f'<section class="brand tint"><div class="point-text">{f"<div class=eyebrow>{brand_name}</div>" if brand_name else ""}'
+            f'<h3 class="brand-title">이런 마음으로 만듭니다</h3><p class="brand-story">{escape(str(req.brand["story"]))}</p></div></section>'
+        )
 
     qa = copy.get("qa", {}).get("items", [])
     if qa:
